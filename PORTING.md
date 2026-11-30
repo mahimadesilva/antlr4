@@ -5,7 +5,7 @@ Rules for mechanically porting the Go runtime to Ballerina, with Java as the sem
 Status: draft rules, revised after two external reviews (PORTING_REVIEW.md, PORTING_REVIEW_2.md). Most open questions were decided on 2026-11-30 (section 8). Items still marked **OPEN** need a decision before the code they affect is ported.
 
 Contents:
-1. Evidence: Ballerina 2201.14.2 experiments (E1 to E30)
+1. Evidence: Ballerina 2201.14.2 experiments (E1 to E31)
 2. Naming map
 3. Construct map
 4. Toolchain and runner facts
@@ -64,6 +64,7 @@ These programs were run on Ballerina 2201.14.2 (Swan Lake Update 14, language sp
 | E28 | `fail e;` and the function's return type | `fail e;` inside `on fail` in a function that returns `int` fails: `invalid usage of the 'fail' expression operator: no matching error return type(s) in the enclosing invokable`. Re-raising needs an error in the return type. |
 | E29 | Type names, `any[]` helpers, iteration, module variables | `(typeof a).toString()` and `ExprCtx.toString()` both give `typedesc ExprCtx`, so comparing those strings is an exact-class test; for a `SubExprCtx` it is false. Only a single-module program was tested; the name format for classes in another module is unknown. `(typeof a1) === (typeof a2)` is false for two instances of one class. `sortSlice(any[] s, function (any, any) returns boolean less)` accepts an `Item[]` and sorts it in place. `foreach var [k, v] in m.entries()` works. `0 ..< 0` and `0 ..< -1` run zero times. `var [x, ok] = pair();` destructures a tuple. `public int` and `public final error` module variables compile (the reviewer confirmed this in a package too). |
 | E30 | `toString` that takes arguments | A class whose only `toString` is `toString(string[] ruleNames, Ctx? stop)` compiles and the method is callable. `value:toString(c)` and `io:println(c)` ignore it and print `object Ctx`. |
+| E31 | An array literal whose only contextual type is `any` | It gets the inherent type `(any\|error)[]`, so `v is any[]` is false (and `v is anydata[]` too). A typed array (`int[][]`) is an `any[]`. Helpers that test for lists use `(any\|error)[]` (`goutil.bal`'s `sprint`). Found during the bootstrap, 2026-11-30. |
 | T1 | Build and run cost | See section 4. |
 
 ---
@@ -178,7 +179,7 @@ Mapping:
 - Go `strings.Replace(s, old, new, -1)` (13 calls) → the `goutil.bal` helper `replaceAll(s, old, new)`. `lang.string` has no replace (E19), and `lang.regexp` would treat `old` as a pattern.
 - Formatting must reproduce Go's output text exactly. Where Go's text differs from Java's and reaches test output, that is a K entry.
   - `strconv.Itoa(i)`, `fmt.Sprint(i)` on an `int`, `boolean` or `string` → `i.toString()`.
-  - `fmt.Sprint(obj)` on an object (31 `fmt.Sprint` calls in the runtime, many on objects) → `obj.toString()` when the **static** type declares `toString()` (Q7, E12). When it doesn't (an interface such as `TerminalNode` without `String()`, `utils.go:249`, or `any`), use the `goutil.bal` helper `sprint(any v)`, which returns `"<nil>"` for `()` and `value:toString(v)` otherwise. `value:toString` calls the dynamic class's `toString()` (E27), but gives `""` for `()` where Go prints `<nil>`. Go's `fmt.Sprint` calls `String()` when the type has one.
+  - `fmt.Sprint(obj)` on an object (31 `fmt.Sprint` calls in the runtime, many on objects) → `obj.toString()` when the **static** type declares `toString()` (Q7, E12). When it doesn't (an interface such as `TerminalNode` without `String()`, `utils.go:249`, or `any`), use the `goutil.bal` helper `sprint(any|error v)`, which returns `"<nil>"` for `()`, Go's `[a b]` format for lists, `message()` for an error (Go prints `err.Error()`), and `value:toString(v)` otherwise. `value:toString` calls the dynamic class's `toString()` (E27), but gives `""` for `()` where Go prints `<nil>`. Go's `fmt.Sprint` calls `String()` when the type has one.
   - `fmt.Sprint` / `%v` on a slice → the `goutil.bal` helper `sprintSlice`, which prints Go's `[a b]` format. Ballerina's array `toString()` prints `[a,b]` (E12).
   - `fmt.Sprintf` → concatenation or `string \`...${x}...\`` templates, verb by verb: `%d`, `%s`, `%v` as above, `%q` with a quoting helper. A template accepts only `int`, `float`, `decimal`, `string` and `boolean`, so an object needs an explicit `.toString()` or `sprint(...)` inside `${...}` (E27).
 - Generated string literals: only `\t`, `\n`, `\r`, `\\`, `\"` and `\u{...}` (non-surrogate) are legal (E15). `\b` → `\u{8}`, `\f` → `\u{C}`, `\0` → `\u{0}`, and a single quote stays unescaped. This is done in `BallerinaTarget` by overriding the protected `appendUnicodeEscapedCodePoint` (`Target.java:209-211`), `getTargetCharValueEscape`, and the string-literal conversion. No change to the shared `UnicodeEscapes.java` is needed (Q13).
@@ -389,7 +390,32 @@ Decided 2026-11-30 unless dated otherwise, accepting the recommendations as writ
 
 ## 9. Deviation log
 
-(No entries yet.)
+### D1: int32.bal, Java 32-bit arithmetic helpers
+- Go: n/a (Go uses `uint32` and wrapping `int` arithmetic, e.g. `runtime/Go/antlr/v4/utils.go:278-307`)
+- Java: `runtime/Java/src/org/antlr/v4/runtime/misc/MurmurHash.java` (int arithmetic that wraps)
+- Ballerina: `runtime/Ballerina/int32.bal` `toInt32`, `add32`, `sub32`, `mul32`, `shl32`, `ushr32`, `shr32`
+- Kind: added
+- Change: New file with no Go counterpart, giving Java int results on Ballerina's panicking 64-bit int. Inputs use only their low 32 bits, so the helpers never overflow.
+- Reason: E1, E17, Q8 (decided 2026-11-30: Java hash values)
+- Behaviour impact: none by itself; the call sites record their own java-over-go deviations (K1, K27). Tested against Java's MurmurHash values in `tests/helpers_test.bal`.
+
+### D2: goutil.bal, Go standard library replacements
+- Go: n/a (`strings.Replace`, `fmt.Sprint`, `sort.Slice`, `string(rune)`, `string([]rune)`, `math/bits.OnesCount64`, `math/bits.TrailingZeros64`)
+- Java: n/a
+- Ballerina: `runtime/Ballerina/goutil.bal` `replaceAll`, `sprint`, `sprintSlice`, `sortSlice`, `stringFromRune`, `stringFromRunes`, `onesCount64`, `trailingZeros64`
+- Kind: added
+- Change: New file with no Go counterpart. Each helper reproduces the Go function's result, except `sortSlice`, which is a stable merge sort (Java's sort is stable; Go's `sort.Slice` is not).
+- Reason: sections 3.1, 3.4 and 3.5; E4, E12, E19, E27, E29, E31
+- Behaviour impact: `sortSlice` orders equal elements as Java does, where Go's order is unspecified. Tested in `tests/helpers_test.bal`.
+
+### D3: stubs.bal and tests/helpers_test.bal
+- Go: n/a
+- Java: n/a
+- Ballerina: `runtime/Ballerina/stubs.bal`, `runtime/Ballerina/tests/helpers_test.bal`
+- Kind: added
+- Change: `stubs.bal` holds temporary stubs (section 5, step 6) and is emptied as files are ported. `tests/helpers_test.bal` tests D1 and D2 with `bal test`; it isn't part of the built package.
+- Reason: Q10; the helpers have no Go code to compare against, so they get their own tests
+- Behaviour impact: none
 
 ---
 
