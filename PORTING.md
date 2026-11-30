@@ -1,3 +1,428 @@
 # Porting the Go runtime to Ballerina
 
 Rules for mechanically porting the Go runtime to Ballerina, with Java as the semantic source of truth.
+
+Status: draft rules, revised after two external reviews (PORTING_REVIEW.md, PORTING_REVIEW_2.md). Most open questions were decided on 2026-11-30 (section 8). Items still marked **OPEN** need a decision before the code they affect is ported.
+
+Contents:
+1. Evidence: Ballerina 2201.14.2 experiments (E1 to E30)
+2. Naming map
+3. Construct map
+4. Toolchain and runner facts
+5. Procedure for porting one file
+6. Recording a deviation
+7. When Java and Go disagree
+8. Open questions
+9. Deviation log
+10. Disagreement log
+
+---
+
+## 1. Evidence: experiments
+
+These programs were run on Ballerina 2201.14.2 (Swan Lake Update 14, language spec 2024R1) on Windows 11, 2026-11-29 and 2026-11-30. E10 to E21 were added to check the first review's claims, and E22 to E30 to check the second review's. The source files are kept in `runtime/Ballerina/experiments/`, which is local only (excluded through `.git/info/exclude`). Its README maps each file to its experiment ID and gives the run commands. Each rule below cites the experiment that justifies it. A rule with no citation is a convention, not a measured fact.
+
+| ID | Question | Result |
+|----|----------|--------|
+| E1 | int overflow, shifts, Java 32-bit wrap-around | `int` is signed 64-bit. Binary `+`, `-`, `*` and `MIN/-1` **panic** on overflow (`{ballerina}NumberOverflow`), and `/0` panics. Unary minus is the exception (E17). `<<` never panics: high bits are dropped and the shift count is masked to 6 bits (`1 << 64 == 1`). `>>` is arithmetic and `>>>` is logical, both on 64 bits. `/` truncates and `%` takes the dividend's sign, as in Java and Go. `<int:Signed32>x` panics when x is out of range (it is a check, not a wrap). The helpers `toInt32`, `mul32`, `add32`, `shl32`, `ushr32` and `shr32` reproduced Java `MurmurHash` exactly on 7 inputs, including `Integer.MIN_VALUE`/`MAX_VALUE`. `shr32` as tested assumes its input is already a signed 32-bit value (section 3.1 hardens it). 10M `murmurUpdate` calls took 0.24 s. |
+| E1 (Go) | Go's hash vs Java's | Go `murmurUpdate`/`murmurFinish` return `int(uint32)`, so hashes are never negative: Java's -68075478 is Go's 4226891818. Same low 32 bits, different value. |
+| E2a | Does `*SomeClass` inclusion bring method bodies? | No: `no implementation found for the method 'getState'`. |
+| E2b | Does it bring field defaults? | No: `uninitialized field 'state'`. Only the field declarations are copied. |
+| E2c | Including a class with `private` members | Compile error: `invalid object type inclusion with an object that has private fields or methods`. |
+| E2d | Ways to reuse an implementation | All three ran and gave the same output: (1) composition plus one-line delegation methods, with a `virt` back-pointer to the most-derived object; (2) object-type inclusion for the declarations, with bodies in module-level functions that take the object type; (3) class inclusion, which still needs every body rewritten. **Diamond inclusion is rejected** (`redeclared symbol 'describe'`): a class can't include two types that share a parent. For non-`distinct` types, structural typing makes a class a member of any object type whose members it has, so such diamonds can be flattened without losing assignability. For `distinct` types this doesn't work (E11). |
+| E2e | Structural vs nominal type tests | Plain object types are structural: a `TerminalNode` class passed `is ErrorNode` when ErrorNode added no members. With `distinct` object types, `is` is nominal (false for the terminal class, true for the error class, which is also a TerminalNode). A failed cast `<T>x` panics. |
+| E3a | Can an error carry mutable objects (recognizer, ctx, token)? | No: `invalid error detail type ..., expected a subtype of 'map<ballerina/lang.value:0.0.0:Cloneable>'`. An error's detail can hold only immutable or cloneable data. |
+| E3b | Exceptions, panic/recover, Go's `SetError` + `goto errorExit` | (1) `distinct` error types form a hierarchy, and `e is RecognitionException` holds for an `InputMismatchException`. (2) `check` inside `do { } on fail T e { }` jumps to the `on fail` block from inside nested loops, even when the function's return type has no error. **It is not a selective catch** (E10). (3) Rethrowing with a cause works: `error ParseCancellationException("bail", e)`. (4) The Go pattern works: the exception object is stored on the recognizer, `check p.errorCheck()` returns a sentinel error, and `on fail` acts as `errorExit:`. (5) `trap f()` catches a `panic` from 6 frames down, but **it also catches runtime panics** such as IndexOutOfRange. **`on fail` does not catch panics.** (6) Costs: 100k error values 0.49 s, 100k plain objects 0.13 s, 100k panic+trap at depth 20 0.61 s. |
+| E4 | Strings | Ballerina strings are sequences of code points. `"a\u{1F600}b".length()` is 3 (Java 4, Go `len` 6 bytes / 3 runes). Indexing, `substring` and `getCodePoint(i)` use code-point indexes, like Go `[]rune` (`getCodePointAt` does not exist). `s[i]` is a `string:Char`. `string:fromCodePointInt` **returns an error** for surrogates (0xD800 to 0xDFFF), values above 0x10FFFF and -1. Escapes: see E15. Comparison is by code point, so `"\u{FFFF}" < "\u{10000}"` is true, while Java's UTF-16 `compareTo` says the reverse. There is no normalization. 200k `+=` appends took 3.8 s, while push to `string[]` and `string:'join` took 0.23 s. Indexing a 400k non-BMP string costs about the same with `getCodePoint` (0.08 s) as with `toCodePointInts` and `int[]` (0.085 s). `io:fileReadString` reads UTF-8 correctly (E8). |
+| E4 (stdout) | Output encoding (Windows) | With stdout redirected on Windows, the JVM encodes output in the ANSI code page (cp1252). `é` came out as the single byte `0xE9` and `😀`, which cp1252 can't represent, as `?` (`0x3F`). Both are wrong for a UTF-8 reader. `-Dstdout.encoding=UTF-8` fixes it, both with `java -jar` and through `JAVA_TOOL_OPTIONS` with `bal run`. The test infra decodes stdout as UTF-8 (`StreamReader.java:21`). On Linux and macOS, JDK 18+ already defaults to UTF-8; the flag is harmless there. |
+| E5a | `?.` on objects, `==` on objects, objects as keys | All are compile errors: `type 'Tok?' does not support optional field access`, `operator '==' not defined for 'Tok' and 'Tok'`, map keys must be `string`, and table key fields must be a subtype of `anydata`. |
+| E5b | Nil, interfaces, generics, custom-equality hash sets | `T?` with `x is ()` narrowing works, and so does `?:`. Object types are structural (a class that never names `Hashable` still satisfies it). A method can't be called on a union of classes (`undefined function 'put' in type '(JStoreMap\|JStoreTable)'`, e5c), so a shared object type is needed. A Go-style hash store (hash to bucket of items, `equals` within the bucket) works with either `map<Hashable[]>` keyed by `hash.toString()` or `table<record {readonly int hash; ...}> key(hash)`. The **map was faster**: 1.19 s vs 1.80 s for 200k puts and 200k gets. Identity maps need an explicit id per object, because Ballerina has no identity hash. Arrays are reference values: `slice` copies (Go slices alias), `push` through an alias mutates the original, an out-of-range read panics, and writing past the end of an `int[]` fills the gap with 0s. Arrays whose element type has no filler value behave differently (E16). |
+| E6a | Isolation rules | An `isolated` function can't read a non-isolated module variable. An isolated object's mutable fields can only be accessed inside `lock`. See also E14. |
+| E6b | Concurrency | A single `lock` may access **at most one** isolated module variable (`cannot access more than one variable for which usage is restricted in a 'lock' statement`, e6c), so related statics must share one record. With **isolated** functions, 4 strands from `start` ran in parallel: split-lock read-modify-write gave 173000/400000. Lazy init under `lock` ran exactly once with 8 workers (the `sync.Once` equivalent). A `final` module-level initializer runs once, before `main`. **Correction:** this experiment's non-isolated case (400000/400000) proved nothing, because `runtime:sleep(0)` doesn't yield. See E20 for the corrected result. |
+| E7 | Reserved words among Go runtime names | Probed after lower-casing the first letter. Reserved Go method names: `String` (47 declarations: 40 methods and 4 interface declarations with no arguments, plus 3 that take arguments: `dfa.go:161`, `parser_rule_context.go:324`, `rule_context.go:39`; the probe's error scraper missed it, and E13 confirms it), `Equals` (18 methods, plus 2 unexported `equals` at `lexer_action.go:443` and `utils.go:143`), `Match` (2), `Type` (`PredictionContext.Type`), `Rollback` (`TokenStreamRewriter.Rollback`), `Lock` (4, in mutex.go and mutex_nomutex.go). Reserved Go field names: `start` (`Interval.Start`, `BaseParserRuleContext.start`, `BaseToken.start`, `RangeTransition.start`), `source` (`BaseToken.source`, `JStatRec.Source`), `lock` (`VisitList.lock`). Other reserved words likely as Go locals or parameters: `type`, `error`, `string`, `map`, `table`, `stream`, `check`, `fail`, `from`, `select`, `where`, `order`, `limit`, `join`, `on`, `in`, `is`, `new`, `let`, `var`, `final`, `int`, `float`, `byte`, `boolean`, `decimal`, `any`, `never`, `readonly`, `distinct`, `function`, `object`, `record`, `field`, `parameter`, `annotation`, `source`, `start`, `wait`, `worker`, `fork`, `flush`, `trap`, `panic`, `foreach`, `while`, `continue`, `break`, `return`, `const`, `do`, `enum`, `import`, `as`, `xml`, `json`, `future`, `typedesc`, `typeof`, `external`, `client`, `service`, `resource`, `remote`, `listener`, `configurable`, `transaction`, `retry`, `commit`, `conflict`, `outer`, `by`, `ascending`, `descending`, `isolated`, `xmlns`, and `_` (E13). The quoted form `'start` compiles (E9). This list is not exhaustive: always trust the compiler. |
+| E7 (collisions) | Name collisions after mapping | One method pair collides: `BaseParserRuleContext.GetChild(i)` and `getChild(ctxType, i)`. One variable/function pair collides: `var defaultATNDeserializationOptions` (`atn_deserialization_options.go:9`) and `func DefaultATNDeserializationOptions` (line 51). A field and a method may not share a name (`redeclared symbol 'T.channel'`). After mapping, 8 Go field/method pairs clash: `ATNDeserializationOptions.{generateRuleBypassTransitions, readOnly, verifyATN}`, `BaseATNSimulator.{decisionToDFA, sharedContextCache}`, `CommonTokenStream.index`, `InputStream.{index, size}`. `index_` and `_index` are both legal field names (E9). |
+| E8 | Replacement for `reflect.Type` / `Class<T>` | `value:ensureType(x, td)` with a `typedesc<RuleContext>` parameter filtered children by type correctly (2 of 3 for `ExprContext`, 3 of 3 for `RuleContext`). It is a subtype test, not an exact-type test (E21). The same program checks that `io:fileReadString` reads a UTF-8 file (`e8_input.txt`) correctly. |
+| E9 | Names and `lock` in a plain (non-isolated) class | `index_` and `_index` are legal field names, and the quoted name `'start` compiles. `lock` in a non-isolated class compiles and runs. |
+| E10 | Is `on fail T e` a selective catch? | No. `do { check failB(); } on fail ErrA e {}` with `failB() returns error?` fails to compile: `incompatible types: expected 'error', found 'ErrA'`. `T` must cover every error that can reach the `on fail`. To act on one kind only, catch a wide type and branch with `is`. |
+| E11 | `distinct` and diamond flattening | With `distinct` types `DA`, `DB *DA`, `DC *DA`, a class that includes `*DB` and writes out `fc()` is `DA` and `DB` but **not** `DC`. Including both `*DB` and `*DC` is still `redeclared symbol 'fa'`. A class can't belong to two `distinct` types that share a parent. |
+| E12 | `toString()` on objects | `x.toString()` on a class without a `toString()` method is a compile error (`undefined method 'toString' in object 'Plain'`). If the class defines `toString()`, then `.toString()` and `io:println(obj)` use it. **Correction (E27):** a string template doesn't accept an object, even one with `toString()`; this experiment's template called `.toString()` explicitly. Through `any`, an object without one prints as `object Plain`. Arrays print as `[0,1]` (Go prints `[0 1]`). |
+| E13 | Method names `string`, `'string`, `'init`, `_` | `function string()` in a class is a parse error. `function 'string()` compiles and is callable as `t.'string()`. A method can't be named `init` even when quoted: `'init` is still the constructor (`object 'init' method call is allowed only within the type descriptor`). A parameter can't be named `_` (`'_' is a keyword`). |
+| E14 | Isolated class fields | `isolated class C { int state = 0; ... }` fails: `invalid non-private mutable field in an 'isolated' object`. Isolated classes need `private` mutable fields, which conflicts with E2c (private members block inclusion). |
+| E15 | String-literal escapes | Rejected: `\u{D800}` (`unicode code point 'D800' out of allowed range`), `\0`, `\b`, `\f` and `\'` (`invalid escape sequence`). Per the spec, the accepted escapes are `\t`, `\n`, `\r`, `\\`, `\"` and `\u{...}` for non-surrogate code points (only the rejections were tested). |
+| E16 | Arrays without filler values | Writing at index 3 of an empty `NoDefault[]` (a class whose `init` takes an argument) panics: `IllegalListInsertion ... cannot be expanded into array of length 4 without filler values`. For `Tok?[]` the gap fills with `()`. Go's `make([]T, n)` for object or interface elements needs `T?[]` or sequential `push`. |
+| E17 | int edge cases | Unary `-int:MIN_VALUE` does **not** panic; it returns `-9223372036854775808`. Binary `int:MIN_VALUE - 1` panics. `int:abs(int:MIN_VALUE)` panics. The literal `-9223372036854775808` is rejected (`'9223372036854775808' is out of range for 'int'`); use `int:MIN_VALUE`. `~0x3f` is -64 (Go's `^x` is Ballerina's `~x`). |
+| E18 | Module initialization order | Module-level variable initializers run before the module's `function init()`. A variable computed from a value set in `init()` sees the old value. This is the same order Go uses (package variables, then `init()`). |
+| E19 | Map operations, string replace | `m.remove(k)` panics on a missing key (`KeyNotFound`). `m.removeIfHasKey(k)` returns `()` instead. `m[k]` on a missing key gives `()`. `lang.string` has no `replace` (`undefined function 'replace' in type 'string'`). |
+| E20 | Do non-isolated strands interleave? | Yes. With `runtime:sleep(0.001)` between a read and a write, 4 non-isolated strands from a plain `start` lost updates (50/200), so they interleave at yield points. With `@strand {thread: "any"}` (deprecated but supported), non-isolated strands also ran in parallel (319679/400000). |
+| E21 | Control flow and scoping | `match` with constant alternatives `A\|B =>` works. **`break` inside a `match` arm inside a loop exits the loop** (the loop ran once), whereas Go's `break` inside `switch` only leaves the switch. A standalone `do { }` block gives a scope. Closures capture locals by reference and can mutate them. Rest parameters `int... xs` work. **Shadowing a local in an inner block is an error** (`redeclared symbol 'x'`). **An unused import is an error** (`unused module prefix`). `typeof x === Sub` is false even when `x` is a `Sub`, and `==` isn't defined on typedesc values, so there is no exact-type test through typedesc identity (but see E29 for type names). |
+| E22 | Narrowing an optional object field | `if self.x !is () { return self.x + 1; }` fails: `incompatible types: expected 'int', found 'int?'`. Narrowing applies to local variables, not to field accesses. Copying the field to a local first works (e22b). |
+| E23 | Including a child object type and its parent | With `CharStream` including `IntStream`, a class that includes both `*CharStream` and `*IntStream` fails: `redeclared symbol 'consume'`. Including only `*CharStream` makes the class an `IntStream` too. |
+| E24 | Unnamed parameters in an object type | `public function LA(int) returns int;` fails: `missing identifier`. Parameters need names. The reviewer also found that an implementing class may use different parameter names. |
+| E25 | Function-local `const` | `constant declarations are allowed only at module level`. |
+| E26 | `setLength` after `pop`/`shift` | **A runtime bug in 2201.14.2:** growing an array with `setLength` after `pop` or `shift` brings old values back instead of filling. `[10,20,30]`, `pop()`, `setLength(4)` gives `[10,20,30,0]`. After `shift()` it gives `[20,30,30,0]`. Writing past the end after `pop` (`d[3] = 99` gives `[10,20,30,99]`) also brings the old value back. `pop` then `push`, `setLength` that shrinks then grows (`[10,0,0]`), and `setLength` on a fresh array (`[0,0,0]`) behave correctly. |
+| E27 | Objects in string templates, `value:toString` | `` string `${l}` `` with an object `l` fails, even when its class defines `toString()`: `incompatible types: expected '(int\|float\|decimal\|string\|boolean)', found 'Leaf'`. `value:toString(x)` compiles for any value. On an interface-typed value whose class has `toString()`, it calls that method (`Leaf(7)`). On a class without one, it gives `object NoToString`, and on `()` it gives the empty string (Go's `fmt.Sprint(nil)` gives `<nil>`). |
+| E28 | `fail e;` and the function's return type | `fail e;` inside `on fail` in a function that returns `int` fails: `invalid usage of the 'fail' expression operator: no matching error return type(s) in the enclosing invokable`. Re-raising needs an error in the return type. |
+| E29 | Type names, `any[]` helpers, iteration, module variables | `(typeof a).toString()` and `ExprCtx.toString()` both give `typedesc ExprCtx`, so comparing those strings is an exact-class test; for a `SubExprCtx` it is false. Only a single-module program was tested; the name format for classes in another module is unknown. `(typeof a1) === (typeof a2)` is false for two instances of one class. `sortSlice(any[] s, function (any, any) returns boolean less)` accepts an `Item[]` and sorts it in place. `foreach var [k, v] in m.entries()` works. `0 ..< 0` and `0 ..< -1` run zero times. `var [x, ok] = pair();` destructures a tuple. `public int` and `public final error` module variables compile (the reviewer confirmed this in a package too). |
+| E30 | `toString` that takes arguments | A class whose only `toString` is `toString(string[] ruleNames, Ctx? stop)` compiles and the method is callable. `value:toString(c)` and `io:println(c)` ignore it and print `object Ctx`. |
+| T1 | Build and run cost | See section 4. |
+
+---
+
+## 2. Naming map
+
+### Files and modules
+
+| Go | Ballerina |
+|----|-----------|
+| Module `github.com/antlr4-go/antlr/v4`, package `antlr` | One Ballerina package in `runtime/Ballerina`, default module only. Org `antlr`, package `antlr4` (Q1, decided), imported by generated code as `import antlr/antlr4 as antlr;` so references read `antlr:BaseParser`, like Go's `antlr.BaseParser`. |
+| `foo_bar.go` | `runtime/Ballerina/foo_bar.bal`: same stem, one file per Go file. A Go file that is split or merged is a deviation. |
+| `antlrdoc.go` (package docs) | `runtime/Ballerina/Package.md` (required by `bal pack`). |
+| `go.mod` | `runtime/Ballerina/Ballerina.toml`, with no `[build-options] observabilityIncluded` (`bal new` adds it and it pulls in extra packages; section 4 and Q19). |
+| Go-only files (jcollect.go, mutex*.go, *statistics.go, stats_data.go) | `jcollect.go` is ported; `mutex*.go` are dropped in favour of `lock` blocks (Q17, decided). The statistics files are **OPEN Q17**. |
+| Helpers with no Go counterpart (`int32.bal`, `goutil.bal`; section 3) | New files, each recorded as one deviation. Created in the bootstrap task (section 5, step 0). |
+
+### Identifiers
+
+| Go | Ballerina | Notes |
+|----|-----------|-------|
+| Exported type `BaseParser`, `Token` | Same name: `BaseParser`, `Token` | Interfaces become object types, structs become classes. |
+| Exported func or method `GetText` | `public function getText` | Lower-case the **first letter only**: `GetATN` → `getATN`, `NewBaseParser` → `newBaseParser`. All-capital names stay unchanged: `LA`, `LT` (these match Java). |
+| Unexported func or method `getText` | `function getText` (no `public`) | Without a qualifier, a symbol is visible across the module, like Go's package scope. |
+| Exported field `Interpreter` | `public` field `interpreter` | Same first-letter rule. |
+| Unexported field `text` | Field `text` with no qualifier | **Never `private`** in the first pass, because it would block inclusion (E2c). Isolated classes need private fields instead (E14, Q5). |
+| Field with a leading underscore, `_SyntaxErrors` | `_SyntaxErrors` | Kept verbatim. Leading-underscore names are legal (E9). |
+| Package-level `var` (exported `CommonTokenFactoryDEFAULT`, `ATNInvalidAltNumber`, or unexported) | Module-level variable with the same name, verbatim | Like constants, so they can be grepped against Go. Exported ones get `public`: `public` mutable and `public final` module variables compile (E29). Per the reviewer (not re-checked), the compiler warns when a public variable has a non-public type, so the type must be public too. |
+| Receiver `b *BaseLexer`, `p *BaseParser`, or unnamed (`func (*InputStream) M()`, `input_stream.go:150`) | `self` | |
+| Parameters: grouped `(a, b int)`, unnamed in an interface method (`LA(int) int`, `int_stream.go:9`) | `int a, int b`. An unnamed parameter takes the name used by the Go implementation (or, if there are several, the Java declaration) | Object-type parameters need names (E24); the implementing class may use different names. |
+| Constructor `NewX(args) *X` | `public function newX(args) returns X` that builds the object with `new` | The function and its body are kept as written, and the class `init` stays minimal. |
+| In-place initializer `InitX(&x.Embedded, ...)` | `function initX(X x, ...)` | |
+| Constants `TokenEOF`, `LexerSkip`, `ATNStateBasic` | `public const int TokenEOF = -1;`, same names | Names are kept verbatim so they can be grepped against Go. |
+| `iota` enumerations | `const` declarations with explicit values | Write out the value `iota` would have produced. |
+| Grouped `const ( ... )` / `var ( ... )` blocks (`token.go:55-77`) | One declaration per name, in the same order, with the group's comments kept | |
+| Named non-struct type with methods (`type X int` + `func (x X) M()`) | `public type X int;` plus `function xM(X x)` | Ballerina can't attach methods to a non-object type. Record each one as a deviation. A pointer-receiver method that reassigns the value (`IntStack.Pop`: `*s = (*s)[0:l]`, `utils.go:44`) must mutate the array in place (`s.pop()`, `s.push(e)`); reassigning the parameter wouldn't reach the caller. |
+| Zero-argument `String() string` method | `toString()` (Q7, decided), so that `.toString()` and `io:println` pick it up (E12). Record it as a naming deviation. | String templates don't call it (E27). |
+| `String(...)` with arguments (3: `dfa.go:161`, `parser_rule_context.go:324`, `rule_context.go:39`) | `toString(...)` with the same parameters (Q7, decided), which compiles (E30) and matches Java's `toString(List<String>, RuleContext)`. None of these types also has a zero-argument `String()`. | `value:toString` and `io:println` ignore a `toString` that takes arguments (E30). |
+| Name that is a Ballerina keyword | Quoted identifier: `'match`, `'equals`, `'type`, `'start`, `'source`, `'lock`, `'rollback`, and locals such as `'is` (`input_stream.go:27`) | Never rename a keyword clash; quote it. Known hits are in E7. Exceptions that can't be quoted: `init` as a method name (E13; rename and record it) and `_` as a name (next row). |
+| Blank parameter `_` | `_p1`, `_p2`, ... in parameter order | `_` is a keyword (E13). |
+| Local that shadows an outer local (Go `:=` in an inner scope) | Rename the inner one by appending `2` (then `3`, ...) | Ballerina forbids shadowing (E21). Record each case as a naming deviation. |
+| Field/method name clash (8 cases, E7) | Keep the method name (it is API) and rename the field with a trailing underscore (`index_`) (Q7, decided). Record each case as a deviation. |
+| Variable/function clash (`defaultATNDeserializationOptions`, E7) | Rename the variable with a trailing underscore (Q7, decided). Record it as a deviation. |
+| `GetChild`/`getChild` on BaseParserRuleContext | Keep `getChild(i)` and rename the unexported one `getTypedChild` (Q7, decided). Record it as a deviation. |
+| Java overloads | Use the Go names | Go has no overloading either, and has already given each overload its own name. |
+| Go comments and doc comments | Kept verbatim as `//` comments, including the contents of `/* ... */` blocks | Ballerina has only `//` comments. No conversion to Ballerina `#` docs (Q9, decided). |
+
+---
+
+## 3. Construct map
+
+### 3.1 Integers (E1, E17)
+
+- Go `int` → Ballerina `int`. Both are 64-bit, but **Ballerina panics on binary overflow where Go wraps silently**. Unary minus is the exception: `-int:MIN_VALUE` doesn't panic (E17).
+- Wherever Go (or Java, as the semantic reference) relies on wrap-around, use the helpers in `int32.bal`. That covers MurmurHash, `hashCode`-style `31*h + x`, and `uint32` arithmetic. `ATNConfigSet.hashCodeConfigs` loops over every config, so it overflows 64 bits and would panic with `NumberOverflow` if ported verbatim. `ATNConfigComparator.Hash1` (`comparators.go:78-85`) has only three steps and can't overflow 64 bits, but its value still differs from Java's 32-bit wrapped result (Q8). The helpers, verified in E1:
+  `toInt32(x)` (reinterpret the low 32 bits as signed), `mul32`, `add32`, `sub32`, `shl32` (count masked to 5 bits), `ushr32` (Java `>>>`), and `shr32`, which must apply `toInt32` to its input before shifting.
+  `mul32` splits one operand into 16-bit halves, because a full 32×32-bit product can exceed 2^63 and panic.
+- Which values to produce was a Java/Go disagreement. Decided (Q8): Java's signed 32-bit results, through these helpers, both for MurmurHash and for `31*h + x` hashes. Record each such function as a java-over-go deviation (K1, K27).
+- Go `uint64` (BitSet words) → `int`. Go's `>>` on an unsigned value → `>>>`. Go's `<`/`>` on unsigned values must not be ported as signed comparisons when the top bit can be set; record any such spot. Go `x << 64` is 0, but Ballerina's is `x` (the count is masked).
+- Go `^x` (bitwise NOT) → `~x` (E17). Go has no `&^` in the runtime.
+- `math/bits.OnesCount64` / `TrailingZeros64` → helpers in `goutil.bal`, written with `>>>` so a set bit 63 terminates.
+- Don't use `int:Signed32` and similar subtypes for wrap-around: a conversion into them panics (E1).
+- Generated code must never emit the literal `-9223372036854775808`; it must emit `int:MIN_VALUE` (E17).
+
+### 3.2 Reusing implementation without inheritance (E2, E11)
+
+What E2 and E11 established:
+- Class inclusion `*BaseX` copies only field declarations: no bodies and no defaults (E2a, E2b). It gives no reuse.
+- Object-type inclusion `*Parser` in a class makes the compiler check that every method is implemented (E2a's error). **Rule: every class includes the object type(s) of the Go interfaces it implements, but only the most specific ones**, so missing methods are compile errors. Never also include a parent that a child already includes (`*CharStream` and `*IntStream` together is `redeclared symbol`, E23); the class is still a member of the parent type.
+- Diamond inclusion is illegal (E2d). **Rule: when a Go interface embeds several non-`distinct` interfaces with a common parent, include one and write out the other members.** Structural typing keeps the class assignable to all of them. This **does not work for `distinct` types** (E11), so a `distinct` hierarchy must stay tree-shaped.
+- Structural `is` checks can give false positives (E2e). **Rule: where Go uses a type switch or type assertion to tell apart interfaces that are structurally equal or nested (e.g. `TerminalNode` vs `ErrorNode`), make those object types `distinct` and record it.** Only such type-tested hierarchies, checked type by type for diamonds (Q6, decided; making every type distinct is impractical, E11).
+
+How to replace Go struct embedding (`BaseRecognizer` → `BaseParser` → generated parser): **Pattern 1 is decided for the runtime** (Q2). How generated parsers and contexts use it is still **OPEN Q2**. The candidates, all of which work (E2d):
+
+| Pattern | Shape | Fidelity to Go | Cost |
+|---------|-------|----------------|------|
+| 1. Composition + delegation (decided for the runtime, Q2) | Go's embedded `*BaseRecognizer` becomes a field `BaseRecognizer base`. Every promoted method becomes a one-line delegation `function getState() returns int => self.base.getState();`. Go's `Virt` back-pointer (only `BaseLexer` has one) stays a `virt` field set in the derived constructor. | Highest. Each Go struct maps to one class with the same fields and bodies. Promoted field access `p.state` becomes `self.base.state`. Virtual dispatch exists only where Go has it (`Virt`, or calls through interface-typed values), which matches what Go does today. | One delegation per promoted method. Go's generated parser passes `this` (the derived object) to the ATN simulator and the error strategy, which is how `Sempred`/`Action`/`GetRuleNames` reach generated code. Go's `BaseParser` has no `Virt` field. Passing `self.base` instead would need a new `virt` field on `BaseParser` (a deviation). Generated `<Rule>Context` classes each embed `BaseParserRuleContext` (Go.stg:1146, 1288), so full delegation adds roughly 30 methods per context class. Both points affect per-test build time (section 4). |
+| 2. Object type + module functions | Fields are declared once in an object type, method bodies become module functions over that type, and classes forward to them. | Lower. Methods become functions, which changes the structure of every file. | Same number of forwarding methods. Virtual dispatch comes free through `self`. |
+| 3. Class inclusion | `*BaseParser` | No reuse at all (E2a, E2b). | Rejected. |
+
+### 3.3 Errors, panics and exceptions (E3, E10)
+
+Facts this mapping rests on:
+- An error's detail **cannot reference the recognizer, context, token, input stream or config set** (E3a). Java's `RecognitionException` carries all of these.
+- `do { ... check ... } on fail` catches every error that `check` or `fail` raises inside the block, from nested loops too (E3b-2). **It is not a selective catch**: the `on fail` type must cover all of them (E10). To handle one kind only, write `on fail error e { if e is X { ... } else { fail e; } }` (or `return e;`). Re-raising with `fail e;` or `return e;` needs an error in the function's return type (E28).
+- Ballerina has **no `finally`**. Code placed after the `do`/`on fail` runs after both the normal and the caught path, but not after a `return` inside `do`, and not after a panic.
+- `on fail` doesn't catch panics, and `trap` catches all panics, runtime ones included (E3b-5).
+
+Mapping:
+
+| Source construct | Ballerina |
+|------------------|-----------|
+| Go `panic("message")` (programming errors: "Not implemented!", "No predicate with index: ...") | `panic error("message")` with the message kept verbatim. |
+| Go `defer func(){ if e := recover(); e != nil { if re, ok := e.(RecognitionException); ok {...} } }()` (`BaseLexer.safeMatch`) | **OPEN Q3b** decides the mechanism. Under Q3b option (a), the shape is `T\|error r = trap expr;`, then `if r is <ours> {...} else if r is error { panic r; }`; the re-panic is needed because `trap` also catches runtime panics. Under option (b), the panic becomes a returned error and `safeMatch` tests the result instead of trapping. Note: Go's `safeMatch` silently swallows non-RecognitionException panics (logged as K23). |
+| Go parser path: `recognizer.SetError(e)` / `if p.HasError() { goto errorExit }` / label `errorExit:` | Decided (Q3a, option (c)): the exception stays an object (a class, as in Go errors.go) stored by `setError`. `goto errorExit` becomes `check p.errorCheck();`, which returns a sentinel error when `hasError()`, and the `errorExit:` block becomes the `on fail` clause of a `do` wrapping the rule body (verified shape: E3b-4). A second sentinel, `ParseCancellationError`, is re-raised from `on fail` so that bail unwinds with its cause, as in Java (Go's bail path is broken, K3). Rule functions therefore return `<Rule>Context\|error` (E28). |
+| Go `defer` (18 sites) | Run the deferred code explicitly on every exit path, normal and error. Go evaluates a deferred call's **arguments** when `defer` runs, but a deferred **closure** reads variables at exit time: preserve whichever the Go code relies on (e.g. `lexer_action_executor.go:122` reads `requiresSeek` at exit). Panics bypass the cleanup, whereas Go's defer would still run. Record each case. |
+| Go named return values, including `defer` that modifies them (`lexer.go:166`) | An ordinary local, declared at the top with Go's zero value and returned at every `return`. |
+| Exception types (`RecognitionException`, `InputMisMatchException`, `NoViableAltException`, `LexerNoViableAltException`, `FailedPredicateException`, `ParseCancellationException`) | Go interface → object type, Go struct → class, keeping Go's names (Q3a). The sentinels that carry control flow are `distinct` error types holding no payload (E3a, E3b-1). |
+| Go `error` return values (e.g. `IntStack.Pop() (int, error)`) | Return `T\|error`, and callers use `check` or test with `is error`. |
+| `errors.New("msg")`, including package-level sentinels (`var ErrEmptyStack = errors.New("stack is empty")`, `utils.go:36`) | `error("msg")`; a sentinel becomes `public final error ErrEmptyStack = error("stack is empty");` (E29). Go compares sentinels with `==`; compare with `===`, which is true for the same sentinel and false for another error with the same message (e29b). |
+| Go `(int, RecognitionException)` returns (`parser_atn_simulator.go:214, 418`) | Tuple `[int, RecognitionException?]` (section 3.5), not an error union, because the exception is an object. |
+
+### 3.4 Strings, code points and formatting (E4, E12, E15, E27)
+
+- Go `[]rune` / Java code-point streams → Ballerina `string` (code-point indexed) or `int[]` from `toCodePointInts()`. Token start/stop indexes are code-point indexes, matching Go runes and Java's `CodePointCharStream`. Go `string(runeSlice)` → a helper over `string:fromCodePointInts`.
+- Go `rune` → `int`. Go rune literals (`'\n'`, `'>'`) → their code point as an `int` (`10`, `62`), with the literal kept in a trailing comment: `10 // '\n'`. `'` starts a quoted identifier in Ballerina.
+- `string(r)` → `string:fromCodePointInt(r)`, which returns an error for invalid code points, where Go's `string(rune(x))` gives U+FFFD. Port each call with the `goutil.bal` helper that reproduces Go's U+FFFD result. Where Java would instead produce a lone surrogate, record the difference.
+- Go `strings.Builder`, `bytes.Buffer` and Java `StringBuilder` → push onto `string[]` and finish with `string:'join("", ...parts)`. **Never `+=` in a loop** (16× slower at 200k appends, E4). `sb.WriteString(s)` → `parts.push(s)`; `sb.WriteByte('\'')` / `sb.WriteRune(r)` → push the one-character string (`"'"`, or the U+FFFD helper below for a rune); `sb.Reset()` → `parts = [];`.
+- Go `strings.Join(vals, sep)` → `string:'join(sep, ...vals)`.
+- Go string literals: `\uXXXX` → `\u{XXXX}` (e.g. `"·"`, `utils.go:239`). The escapes Ballerina rejects (E15) follow the generated-literal rule below.
+- Go string slicing `s[a:b]` indexes bytes, Ballerina's `s.substring(a, b)` indexes code points. They agree on ASCII text; record any site where the string can hold non-ASCII text.
+- Go `strings.Replace(s, old, new, -1)` (13 calls) → the `goutil.bal` helper `replaceAll(s, old, new)`. `lang.string` has no replace (E19), and `lang.regexp` would treat `old` as a pattern.
+- Formatting must reproduce Go's output text exactly. Where Go's text differs from Java's and reaches test output, that is a K entry.
+  - `strconv.Itoa(i)`, `fmt.Sprint(i)` on an `int`, `boolean` or `string` → `i.toString()`.
+  - `fmt.Sprint(obj)` on an object (31 `fmt.Sprint` calls in the runtime, many on objects) → `obj.toString()` when the **static** type declares `toString()` (Q7, E12). When it doesn't (an interface such as `TerminalNode` without `String()`, `utils.go:249`, or `any`), use the `goutil.bal` helper `sprint(any v)`, which returns `"<nil>"` for `()` and `value:toString(v)` otherwise. `value:toString` calls the dynamic class's `toString()` (E27), but gives `""` for `()` where Go prints `<nil>`. Go's `fmt.Sprint` calls `String()` when the type has one.
+  - `fmt.Sprint` / `%v` on a slice → the `goutil.bal` helper `sprintSlice`, which prints Go's `[a b]` format. Ballerina's array `toString()` prints `[a,b]` (E12).
+  - `fmt.Sprintf` → concatenation or `string \`...${x}...\`` templates, verb by verb: `%d`, `%s`, `%v` as above, `%q` with a quoting helper. A template accepts only `int`, `float`, `decimal`, `string` and `boolean`, so an object needs an explicit `.toString()` or `sprint(...)` inside `${...}` (E27).
+- Generated string literals: only `\t`, `\n`, `\r`, `\\`, `\"` and `\u{...}` (non-surrogate) are legal (E15). `\b` → `\u{8}`, `\f` → `\u{C}`, `\0` → `\u{0}`, and a single quote stays unescaped. This is done in `BallerinaTarget` by overriding the protected `appendUnicodeEscapedCodePoint` (`Target.java:209-211`), `getTargetCharValueEscape`, and the string-literal conversion. No change to the shared `UnicodeEscapes.java` is needed (Q13).
+- Ordering: comparing strings by code point differs from Java's UTF-16 order for supplementary characters. Wherever the runtime sorts strings that reach the test output, record it.
+- Go `fmt.Fprintln(os.Stderr, ...)` → `io:fprintln(io:stderr, ...)`. Go `fmt.Println` → `io:println`.
+
+### 3.5 Nil and optionals, interfaces, generics, collections (E5, E16, E19, E21, E22, E26)
+
+| Go / Java | Ballerina |
+|-----------|-----------|
+| Pointer or interface that may be nil | `T?`, tested with `x is ()` / `x !is ()`, which narrows the type **of a local variable only**. A field (`self.x`, `t.source.tokenSource`) is not narrowed (E22): copy it to a local first, `T? x = self.x; if x !is () { ... x ... }`, and write back to the field if the Go code assigns it. There is no `?.` on objects (E5a): write the explicit `if`. `?:` works. |
+| nil slice or map that Go tests with `== nil` | `T[]?` / `map<T>?`. Otherwise use a non-optional, initialised `[]` / `{}`. Go's `len(x)` and `range x` accept nil, but Ballerina rejects `.length()` and `foreach` on `T[]?`: narrow a local copy first (E22), e.g. `int n = x is () ? 0 : x.length();`. |
+| Struct fields | Every class field gets Go's zero value as its default (`0`, `""`, `false`, `()` for pointers and interfaces, `[]`/`{}` only where the previous row allows), because a field with no default must be set in `init` (E2b). A field holding a struct by value is initialised with that struct's constructor. |
+| Struct literal or `new(T)` without a `NewT` function (`TokenSourceCharStreamPair`, `lexer.go:61`) | `T t = new;` followed by one assignment per field named in the literal, in the literal's order. The class `init` stays minimal (section 2). |
+| Value struct with value-receiver methods: `Interval` (`interval_set.go:12-42`) is the only one; `ParseCancellationException` has value receivers but is used through pointers | A class whose instances are **never mutated once stored or shared**, because Go copies the struct on every assignment and Ballerina would share one object. Go mutates an `Interval` field in two places: `interval_set.go:103` writes through the slice (port as `self.intervals[k] = newInterval(v.'start, <old stop>)`, which is the same behaviour), and `interval_set.go:218` writes to a local copy, so in Go the write is lost (part of K19; follow the K19 decision, and never port it as a write to the shared object). |
+| Interface | Object type (structural). |
+| Type assertion `x.(T)` | `<T>x` (panics on failure, as Go does). |
+| `v, ok := x.(T)` / type switch | `if x is T { ... } else if x is U { ... }` chains. A type switch with `default:` first (`error_strategy.go:105`) puts the default in the final `else`. |
+| Pointer equality `a == b` on objects | `a === b` (`==` is not defined on objects, E5a). |
+| `&s1[0] == &s2[0]` (same backing array, `utils.go:347, 372`) | `s1 === s2`. |
+| `*[]T` parameters (`prediction_context.go:667`, `trees.go:114`) | `T[]`. Arrays are already reference values. |
+| Struct value copy `*o = *other` (`atn_deserialization_options.go:58`), value structs passed by value | An explicit field-by-field copy into a new or existing object. Record each one. |
+| Multiple return values `(A, B)` (13 `(T, bool)` functions, mostly jcollect.go) | Tuple `[A, B]`, destructured with `var [a, b] = f();`. For `(T, bool)` where T is an object, use `[T?, boolean]` with `()` as Go's zero value. |
+| `map[*X]Y` (Go) / `IdentityHashMap` (Java) | `map<Y>` keyed by an explicit per-object `id` (from a module counter assigned in the constructor), as `id.toString()`. Ballerina has no identity hash (E5b). |
+| `map[int]V`, `map[CollectionSource]V` | `map<V>` keyed by `k.toString()` (E5a). |
+| `v, ok := m[k]` | `V? v = m[k];`, with `v !is ()` standing in for `ok` (E19). If `V` itself can be nil, use `m.hasKey(k)`. |
+| `m[k] = append(m[k], v)` | `V[]? b = m[k]; if b is () { m[k] = [v]; } else { b.push(v); }`. |
+| `delete(m, k)` | `_ = m.removeIfHasKey(k);`. **Never `m.remove(k)`**, which panics on a missing key (E19). |
+| `make([]T, n)` for object or interface elements | `T?[]` filled to length n with `()`, or build with `push`. Writing past the end of an array whose type has no filler value panics (E16). |
+| `make([]int, n)` (and other simple element types) | `int[] a = []; a.setLength(n);` on a **fresh** array, which fills with the zero value (E26). |
+| `interface{}` | `any`. |
+| Sub-slices `s[a:b]`, `s[:b]`, `s[a:]` | `s.slice(a, b)`, `s.slice(0, b)`, `s.slice(a)`. `slice` copies where Go aliases (see the aliasing row). |
+| `copy(dst, src)`, `cap(s)`, 3-argument `make`, `append(s[:k], ...)` splices | Explicit loops or `lang.array` functions (`push`, `pop`, `shift`, `slice`). `cap` has no equivalent; port the logic it guards. Record each splice. |
+| Growing an array that has had `pop` or `shift` called on it | **Never with `setLength` or by writing past the end.** In 2201.14.2 both bring removed values back (E26). Grow with `push` instead. |
+| Generics: `JStore[T, C]`, `JMap[K, V, C]`, `Comparator[T]` | No generics. One non-generic store over `any` with a comparator object type, plus casts at call sites (Q4, decided). Buckets are `map<any[]>` keyed by `hash.toString()`, the faster variant (E5b). |
+| `container/list` (`jcollect.go:588-650`) | An array used as a stack or queue (`push`/`pop`/`shift`). |
+| `sort.Slice(s, less)` (3 sites) | The `goutil.bal` helper `sortSlice(any[] s, function (any, any) returns boolean less)`, because `lang.array:sort` takes a key function, not a comparator. A typed array such as `Item[]` can be passed as `any[]`, and the comparator casts its arguments (E29). Go's `sort.Slice` is not stable; where the order of equal elements reaches the output, record it. |
+| `reflect.Type` / `Class<T>` subtype tests (e.g. `getChild(ctxType, i)`, `GetTypedRuleContext`) | `typedesc<T>` parameter with `value:ensureType(x, td)` (E8). |
+| Exact-type test `reflect.TypeOf(child) == childType` (`parser_rule_context.go:178`), `reflect.TypeOf(e).Name()` (`error_strategy.go:106`) | No identity test: `typeof x` is never identical to a class's type descriptor (E21). The class name is available as `(typeof x).toString()`, which gives `typedesc ExprCtx` (E29). Decided (Q20): `parser_rule_context.go:178` uses the subtype test (E8), as Java does; `error_strategy.go:106` uses the class name without the `typedesc ` prefix. Record both as deviations. |
+| Go slice aliasing (`append` onto a shared backing array, re-slicing) | Ballerina arrays are reference values, `slice` copies, and `push` mutates in place (E5b). Where Go behaviour depends on aliasing, follow Java (which copies) and record the difference. |
+| Go map iteration (random order) / Java `HashMap` iteration | Ballerina maps iterate in insertion order (spec; the reviewer also measured it). Where iteration order reaches the output, match Java and record the difference. |
+| Go `golang.org/x/exp/slices` (only `lexer_action_executor.go:7`) | `lang.array` functions or hand-written loops. No dependency. |
+| `io.Reader` input (`NewIoStream`, `input_stream.go:23`), `os.Open` (`file_stream.go`) | `io:fileReadString` for files. `NewIoStream` has no direct equivalent: **OPEN Q21**. |
+
+### 3.6 Shared mutable state (E6, E14, E20)
+
+- Go `sync.Mutex` / `RWMutex` (`mutex.go`) → a `lock { }` block covering the same region as the Go `Lock()`/`Unlock()` pair. Ballerina has no reader/writer lock, so readers serialize. `lock` compiles in non-isolated classes (E9), and the reviewer measured that it gives real mutual exclusion there.
+- Go `sync.Once` / lazy statics (generated `staticData.once.Do(...)`) → lazy init under `lock` (E6b), or a `final` module-level initializer, which runs once before `main` (E6b).
+- A `lock` may touch at most one isolated module variable, so related statics must share one record (E6b).
+- Non-isolated strands interleave at yield points (E20), and `@strand {thread: "any"}` makes them run in parallel. The Go test driver (`Test.go.stg`) starts no goroutines. A Ballerina driver that mirrors it starts no strands, so the suite exercises the runtime single-threaded. Isolated code does run in parallel, and the compiler then requires every shared access to be inside `lock` (E6a).
+- Isolated classes need `private` mutable fields and can't hand mutable non-isolated objects out of a `lock` (E14, and the reviewer's second error message). Making the runtime isolated is therefore a redesign of the shared caches (ATN, DFA, PredictionContextCache, static data), not a matter of adding qualifiers. Decided (Q5): the first pass is non-isolated, and isolation is a separate later phase.
+
+### 3.7 Control flow, syntax and module initialization (E21, E18, E25, E29)
+
+| Go | Ballerina |
+|----|-----------|
+| `for i := 0; i < n; i++ { }` (89 three-clause loops) | `foreach int i in 0 ..< n` when the loop counts up by 1, the loop variable isn't modified in the body, the condition is a single `i < n`, and `n` doesn't change; otherwise `int i = 0; while i < n { ...; i += 1; }`. Descending loops (`utils.go:173`) and compound conditions always use `while`. **In the `while` form, every `continue` must be preceded by the post statement (`i += 1`)**, because Go runs the post statement on `continue`. The reviewer counted 22 `continue`s in 12 three-clause loops; two of them, `tokenstream_rewriter.go:572` and `:623`, are in loops with the compound condition `j < i && j < len(rewrites)` and would loop forever without it. |
+| `for i, v := range s` / `for _, v := range s` / `for i := range s` over a slice | `foreach int i in 0 ..< s.length() { T v = s[i]; ... }` / `foreach T v in s` / `foreach int i in 0 ..< s.length()`. Go evaluates `len(s)` once, and so does `0 ..< s.length()`. Where the body changes `s`, use the index form, so the elements read match Go's. A nil slice needs the narrowing in section 3.5. |
+| `for k, v := range m` over a map | `foreach var [k, v] in m.entries()` (E29). Keys are strings (section 3.5), so convert back where Go uses the key as an `int`. Iteration order: see section 3.5. |
+| Function-local `const` (`utils.go:279-284`) | A local `final int` with the same name. Ballerina allows `const` only at module level (E25). |
+| `for cond { }` / `for { }` | `while cond { }` / `while true { }`. |
+| `for ok := true; ok; ok = ... { }` (do-while shape, also in Go.stg) | `boolean ok = true; while ok { ...; ok = ...; }`. |
+| `i++`, `i--` | `i += 1`, `i -= 1`. |
+| `if v := f(); cond { }` | Declare `v` on the line before the `if`. If the name then clashes with another local, rename it per the shadowing rule (section 2) or wrap both in a `do { }` block (E21). |
+| `switch x { case a, b: ... }` on constants | `match x { a\|b => { ... } }` (E21). |
+| Expressionless `switch { case cond: }` | `if / else if / else`. |
+| **`break` inside a `switch` case** | **Not `break`**: inside a `match` arm in a loop it would exit the loop (E21). Restructure so the rest of the case is skipped (an `if`/`else`, or a flag). Record each case. Go's `break` inside a loop but outside any `switch`/`select` → `break`. There are no such cases in the runtime or in Go.stg: all 20 runtime `break`s are in `for` loops and none is inside a `switch` (reviewer's grep; I confirmed the runtime part). The rule stays as a guard. |
+| `fallthrough`, labelled `break`/`continue`, `goto` in the runtime | None in the runtime (reviewer's count). `goto errorExit` appears only in Go.stg (section 3.3). |
+| Function values and closures (32 closures, e.g. `semantic_context.go:181`) | Ballerina anonymous functions. They capture locals by reference and can mutate them (E21), like Go closures. |
+| Variadic `...T` | Rest parameter `T... xs` (E21). |
+| Parallel assignment `a, b = b, a` / stack pop pairs (`tree.go:300-301`) | Sequential statements through a temporary, or `stack.pop()`. |
+| `/* ... */` comments | `//` comments (section 2). |
+| `func init()` and package `var` initializers | Module `function init()` and module-level variables. Ballerina's order is the same as Go's (variables first, then `init()`), so a verbatim port reproduces Go's behaviour (E18), including the Go/Java difference in K10. |
+| Unused Go import | Ballerina rejects unused imports (E21): import only what the file uses. |
+
+### 3.8 Code generation notes (for Ballerina.stg and BallerinaTarget.java)
+
+These are not porting rules yet. They are facts to settle before writing the templates. Most come from the review's audit of Go.stg; the language facts are verified.
+- Bitset constants with bit 63 set must emit `int:MIN_VALUE`-based expressions, not the literal (E17), and `~` instead of `^`.
+- Generated context classes: Go has field `expr` next to method `Expr()`. After lower-casing, these collide (E7 collision rule). User rule names, labels and tokens can also be Ballerina keywords. **OPEN Q22**.
+- Unused imports are errors (E21), so templates must import conditionally. Go's `var _ = fmt.Printf`-style suppression has no equivalent.
+- Lexer mode constants use `iota + 1` (Go.stg:1599) → explicit values.
+- Go.stg templates that are broken or Java-flavoured and must not be copied blindly (per the review): `AltBlock` `_input.LT(1)` (Go.stg:662), `ExceptionClause` (893), `AttributeDecl` init (959), `recRuleSetReturnAction` (1408), `javaTypeInitMap` (1626), and the placement of `@members` (234).
+- Generated files keep `Target`'s default names (`<Grammar>Lexer.bal`, `<Grammar>Parser.bal`; `Target.java:456-460`), so the shared test infra needs no change (Q12, decided).
+
+---
+
+## 4. Toolchain and runner facts
+
+- Ballerina 2201.14.2 ships with and needs **JDK 25** (here `C:\Program Files\Ballerina\dependencies\jdk-25.0.5+8-jre`). The system Java 21 can't run `bal`-built jars: `UnsupportedClassVersionError ... class file version 69.0`. A runner that uses `java -jar` must use the bundled JRE, found relative to the `bal` executable rather than a hard-coded path.
+- **Never write `.bal` files with a UTF-8 BOM.** It breaks compilation; the error depends on the first token, e.g. `documentation and annotations are not allowed for 'import declaration'` or `missing function keyword`. PowerShell 5.1's `Set-Content -Encoding utf8` writes a BOM. Use the Write tool or `[IO.File]::WriteAllText(path, text, (New-Object Text.UTF8Encoding($false)))`.
+- `bal new` writes `[build-options] observabilityIncluded = true` into `Ballerina.toml`, which makes builds pull in the observability packages. Leave it out of the runtime package and of test projects (Q19).
+- To run a program with UTF-8 output: `java -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -jar x.jar` (E4).
+- Local package flow, verified: `bal pack`, then `bal push --repository=local`, and the consumer's `Ballerina.toml` declares `[[dependency]] org/name/version` with `repository = "local"`. Re-pushing the **same version** after a change is picked up by fresh consumer builds.
+- Runner hooks (checked in the test infra): `RuntimeRunner.initRuntime()` (line 298) is the one-time hook for `bal pack` + `bal push --repository=local`. `runCommand` (the two overloads at lines 334-349; the call is at line 341) calls `Processor.run(command, workPath)` **without** the environment from `getExecEnvironment()`, so BallerinaRunner must call `Processor.run(cmd, dir, env)` itself where it needs environment variables, as GoRunner does.
+- Timings (T1), on a 16-core machine with a warm dependency cache. The reviewer reproduced the hello-world rows (9.9 s, 4.5 s, 5.1 s, 1.1 s) but did not run the local-repository rows.
+
+| Measurement | Time |
+|-------------|------|
+| Fresh hello-world project, `bal build` | 9.7 to 9.8 s |
+| Rebuild with nothing changed (`UP-TO-DATE`) | 4.9 s |
+| `bal run` on an up-to-date project | 5.6 s |
+| `bal pack` of a synthetic 12k-line runtime (200 classes) | 9.0 s |
+| Fresh consumer (850-line "generated" file) importing that runtime from the local repository | 14.3 s first, then 10.8 to 10.9 s |
+| The same consumer with the runtime copied in as a submodule | 14.1 to 14.3 s |
+| Running the consumer jar (bundled JRE) | 1.3 s |
+| 8 fresh consumer builds in parallel | 21.7 s wall (about 2.7 s per test in throughput) |
+
+- **Estimate for the full 362-test run**: about 12 s per test serially (11 s build plus 1.3 s run), which is about 73 minutes. At the measured 8-way throughput it is about 362 × 2.8 s ≈ **17 minutes**, against about 6 minutes for Go. This is a lower bound: the real runtime (about 15k lines of ported code) and real generated parsers (serialized ATN, many context classes, delegations per Q2) are larger than the synthetic code. The local-repository route is about 3 s per test cheaper than copying the runtime source into every test project.
+
+---
+
+## 5. Procedure for porting one file
+
+0. **Bootstrap (one task, before any Go file):** create `runtime/Ballerina/Ballerina.toml` (no `observabilityIncluded`), `Package.md`, `int32.bal` and `goutil.bal` (the helpers named in section 3), and an empty `stubs.bal`; make `bal build` pass; populate PORT_ORDER.md with the Go files in dependency order (it is still an empty template).
+1. Take the next unchecked file in PORT_ORDER.md whose dependencies are all checked. One file, or one small group of related files, per task.
+2. Read the whole Go file. Find the Java counterpart(s) in `runtime/Java/src/org/antlr/v4/runtime/` and read the matching classes and methods.
+3. Compare them function by function, over the **whole file**. If any behaviour differs in anything observable (results, output text, error messages, order, edge cases), check section 10 first. If the difference is already decided there, apply the decision. If not, add K entries for **all** undecided differences in the file, then stop the task and report (section 7). Don't create the `.bal` file until they are decided.
+4. Create `runtime/Ballerina/<same stem>.bal`. Copy the Go license header and every comment verbatim as `//` comments. Indent with 4 spaces. Save as UTF-8 without a BOM.
+5. Translate top to bottom in Go declaration order, applying sections 2 and 3. Keep every function, branch, constant and error/panic message, including dead-looking code and Go's TODO comments. Don't simplify, merge or reorder.
+6. Go files in one package reference each other freely, cycles included, so a file may use symbols from files not yet ported. Put the smallest **stub** that compiles in `runtime/Ballerina/stubs.bal`, never in the file being ported, so two files can't stub the same symbol twice. A function or method stub keeps the signature and has the body `panic error("not ported: <GoFile>.<Symbol>")`. A class or object-type stub declares only the fields and methods the ported code uses. Mark each stub `// STUB(<go file>)`. When the real file is ported, delete its stubs from `stubs.bal`. A stub must never be reached by a passing test. (Approved: Q10.)
+7. Run `bal build` in `runtime/Ballerina` and fix every error before moving on. If a construct isn't covered by sections 2 and 3: when it occurs once, translate it as directly as possible and add a D entry; when it will recur, also propose a new rule for this file. CLAUDE.local.md allows adding new rules. Changing or removing an existing rule needs approval.
+8. Add a deviation entry (section 6) for everything that is not a direct application of sections 2 and 3, and for every case a rule says to record.
+9. Tick the file in PORT_ORDER.md and list the stubs it still depends on.
+10. Commit only when asked, keeping code commits separate from `porting:` doc commits.
+11. Once the target and runner exist, also run the runtime tests that exercise the file (see CLAUDE.local.md for single-group and single-test commands), and check the log for `Ignore` lines (Q15).
+
+---
+
+## 6. Recording a deviation
+
+A deviation is anything in the Ballerina code that is not a direct, rule-following translation of the Go code: a construct the language forces us to change, a place where Java was followed over Go, a renamed symbol, an added or dropped function, a reordering, or a performance change. Add entries to section 9, numbered in sequence and never reused:
+
+```
+### D<n>: <short title>
+- Go: `runtime/Go/antlr/v4/<file>.go:<line>` `<symbol>`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/<path>.java:<line>` `<symbol>` (or "n/a")
+- Ballerina: `runtime/Ballerina/<file>.bal` `<symbol>`
+- Kind: language | java-over-go | naming | added | dropped | performance
+- Change: <what is different, in one or two sentences>
+- Reason: <experiment ID (E#), rule, or disagreement K# / approval date>
+- Behaviour impact: none | <observable effect, and which tests could see it>
+```
+
+An entry is required even when the cause is a rule in section 2 or 3 that says "record it". The rule allows the change, and the entry records where it happened.
+
+---
+
+## 7. When Java and Go disagree
+
+Java is the semantic source of truth and Go is the structural template. When they disagree on behaviour, and section 10 has no decision for the case:
+
+1. **Stop** before writing the file (section 5, step 3). Finish comparing the rest of the file first, so that all of its disagreements are reported together. Don't move on to another file.
+2. Add an entry to section 10 for each:
+   ```
+   ### K<n>: <short title>   [status: open | decided <date>: <decision>]
+   - Go: `<file>.go:<line>` <what Go does>
+   - Java: `<file>.java:<line>` <what Java does>
+   - Observable difference: <inputs and outputs that differ>
+   - Tests that may exercise it: <descriptor groups or files, from grepping the descriptors>
+   - Options: (a) follow Java, (b) follow Go, (c) other
+   - Recommendation: <one option, with the reason>
+   ```
+3. Tell me, with the K numbers, and wait for my decision.
+4. Once I decide, update the status line. If the decision departs from the Go structure, also add a D entry that references the K entry.
+
+---
+
+## 8. Open questions
+
+Numbered in the order they were raised. Q1 to Q11 and Q20 to Q23 are design decisions, and Q12 to Q19 come from orientation. Decided questions move to the end.
+
+### Open
+
+- **Q2 (generated code only) Replacement for embedding.** Pattern 1 is decided for the runtime (below). Still to decide for generated code: (a) delegate the whole Parser surface from each generated parser, or add a `virt` field to `BaseParser` (a deviation) and pass `self.base`; (b) how generated `<Rule>Context` classes avoid about 30 delegations each. Before deciding, I suggest measuring a T1-style build with a realistic generated parser.
+- **Q3b Lexer panic payload.** `LexerNoViableAltException` holds mutable objects, which an error can't carry (E3a). Options: (a) store the exception object on the lexer, `panic` a `distinct` sentinel error, `trap` it in `safeMatch`, and re-panic anything else (Go structure); (b) the reviewer's preference: return `int|LexerNoViableAltError` and propagate with `check` across the 2–3 frames from `LexerATNSimulator.Match` (a deviation; avoids catching unrelated runtime panics, and is faster per E3b-6). No recommendation yet; (a) is closer to Go.
+- **Q14 `CustomDescriptors.java:153` (skip-list approval).** `AtnStatesSizeMoreThan65535` lists skipped targets in code: `{"CSharp", "Python3", "Go", "PHP", "Swift", "JavaScript", "TypeScript", "Dart"}`. This counts as a [skip] list. Ballerina is not added now. If the test fails for Ballerina, adding it needs your separate approval.
+- **Q17 (statistics files only).** `statistics.go` / `nostatistics.go` / `stats_data.go`: my recommendation was to port `nostatistics.go` and `stats_data.go` and drop `statistics.go`. The reviewer recommends dropping all three and removing the stats calls (in jcollect.go and configuration.go) as one deviation. Your call. Either way, `isDirectory` (`utils.go:309-328`, which uses `os.Stat`, `os.MkdirAll` and `syscall.ENOENT`) has one caller, `statistics.go:134`, so it is dropped together with `statistics.go`.
+- **Q21 `NewIoStream(io.Reader)`.** No `io.Reader` equivalent. Options: drop it (no test uses it, to be confirmed), or take a `stream` / byte source. Undecided.
+- **Q22 Generated-code names.** Field/method collisions in generated contexts (`expr` field vs `expr()` method), and grammar names that are Ballerina keywords (escaping in `BallerinaTarget`'s reserved-word set). Needs a rule before Ballerina.stg is written.
+
+### Decided
+
+Decided 2026-11-30 unless dated otherwise, accepting the recommendations as written.
+
+- **Q1 Package identity.** Org `antlr`, package `antlr4`; generated code imports it as `import antlr/antlr4 as antlr;`.
+- **Q2 (runtime) Replacement for embedding.** Pattern 1: composition + delegation, with a `virt` back-pointer where Go has `Virt` (section 3.2). The generated-code part stays open (above).
+- **Q3a Parser error flow.** Option (c): Go's `SetError`/`HasError` structure, with `check p.errorCheck()` and `on fail` standing in for `goto errorExit`, plus a second sentinel `ParseCancellationError` that rules re-raise from `on fail error e`, so `BailErrorStrategy` unwinds with its cause as in Java. This follows Java on K3's bail path. Consequence (E28): every generated rule function returns `<Rule>Context|error` (or a narrower error type), and every rule call in Ballerina.stg uses `check`; Go's rule methods return only the context. Record it as a deviation when Ballerina.stg is written.
+- **Q4 Collections without generics.** One non-generic store over `any` with comparator objects and casts at call sites; buckets are `map<any[]>` keyed by `hash.toString()` (E5b).
+- **Q5 Isolation.** Port non-isolated first. Isolation is a separate later phase.
+- **Q6 `distinct`.** Only for type-tested hierarchies where a structural match would be wrong (TerminalNode/ErrorNode, generated `I<Rule>Context`, and possibly the ATNState, Transition, LexerAction, SemanticContext, RecognitionException and RewriteOperation families), checked type by type for diamonds (E11), each recorded as a deviation.
+- **Q7 Name clashes.** The 8 field/method pairs and `defaultATNDeserializationOptions` get a trailing underscore on the field or variable; `getChild(ctxType, i)` → `getTypedChild`; zero-argument `String()` → `toString()` (E12); the 3 `String(...)` methods with arguments → `toString(...)` with the same parameters (E30). Each rename is a naming deviation.
+- **Q8 Hash values.** Java's signed 32-bit results for MurmurHash and for `31*h + x` hashes, through `int32.bal`. This decides K1 and the hash parts of K27.
+- **Q9 Comments.** Go comments stay verbatim as `//` comments; no conversion to `#` docs.
+- **Q10 Stubs.** The stub rule in section 5, step 6 is approved.
+- **Q11 Experiment programs.** Decided 2026-11-29: keep copies in the untracked folder `runtime/Ballerina/experiments/`.
+- **Q12 Shared files that hard-code Go naming.** `BallerinaTarget` keeps `Target`'s default file names, so `RuntimeRunner.java:214` and `RunOptions.java:40` need no change.
+- **Q13 Escaping.** Override `appendUnicodeEscapedCodePoint` (protected, `Target.java:209-211`) and the char/string escape methods in `BallerinaTarget`; no change to `UnicodeEscapes.java` or `Target.java` (section 3.4). Overriding the string-literal method also avoids the pre-existing bug at `Target.java:181`, which passes the index `i` instead of the code point `c`.
+- **Q15 Go's 8 skipped tests.** Ballerina is not added to any skip list. Any skip needs your separate approval. Skipped tests are reported as passed, so check the test log for `Ignore` lines. The 8 are: `CompositeParsers/ImportedRuleWithAction`, `ParserErrors/ExtraneousInput`, `ParserExec/ListLabelForClosureContext`, `ParseTrees/AltNum`, `ParseTrees/ExtraTokensAndAltLabels`, `Performance/DropLoopEntryBranchInLRRule_4`, `SemPredEvalParser/PredFromAltTestedInLoopBack_1`, and the custom `AtnStatesSizeMoreThan65535`. Several are probably caused by Go bugs listed in section 10 (e.g. `ExtraTokensAndAltLabels` by K15).
+- **Q16 Helper file name.** `BallerinaRunner.getExtension()` returns `"bal"`, and the helper is `Test.bal.stg` (the default would produce `Test.ballerina`; `RuntimeRunner.java:29, 86`).
+- **Q17 (except statistics) Go-only files.** Port `jcollect.go` (shape per Q4). Replace `golang.org/x/exp` with `lang.array` or loops. Drop `mutex.go` / `mutex_nomutex.go` and use `lock` blocks. Each is recorded as a deviation. The statistics files stay open (above).
+- **Q18 Per-test build time.** Accept about 17 minutes for 362 tests at 8-way parallelism as the expected cost (section 4). Mitigations: the precompiled runtime in the local repository, small generated parsers (Q2), and `bal build --offline` (to be measured).
+- **Q19 Runner details.** BallerinaRunner runs programs with `-Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8` on the bundled JDK 25, located relative to `bal`; doesn't set `observabilityIncluded` in test projects; calls `Processor.run` with an environment where needed; and uses `initRuntime()` to pack and push the runtime (section 4).
+- **Q20 Exact-type tests.** `parser_rule_context.go:178` uses the subtype test from E8 (`value:ensureType` with a `typedesc`), matching Java's `isInstance`; record it as a deviation from Go. `error_strategy.go:106` uses `(typeof e).toString()` with the `typedesc ` prefix removed (E29), after checking the format for a class in another module, unless the K25 decision removes that line.
+- **Q23 Pre-deciding obvious Go bugs.** Decide K1 to K27 in one batch up front, rather than stopping file by file.
+
+---
+
+## 9. Deviation log
+
+(No entries yet.)
+
+---
+
+## 10. Disagreement log
+
+Candidates. K1 to K9 come from orientation (mostly Go TODO comments). K10 and later come from the review. "Verified" means I read both the Go and Java code during review triage; the rest are as reported and still to be checked when their file is ported. Each candidate becomes a full entry (section 7 format) when it is decided.
+
+**Batch decision, 2026-11-30 (Q23):** follow Java for every real difference in K1 to K27; K6 and K9 are closed. When a file is ported, re-check its entries against the Go and Java code. If one turns out not to be a real difference, record that and close it. Every place where following Java departs from the Go structure gets a java-over-go D entry that cites the K number. Differences found later (K28 onwards) still go through section 7. Two entries are larger than a line-level fix: K16/K17 add fields and logic that Go lacks, and K19 ports Java's IntervalSet algorithms rather than Go's.
+
+- **K1** MurmurHash result: Go returns `int(uint32)`, which is never negative; Java returns a signed `int`. Go `utils.go:278-307`, Java `misc/MurmurHash.java`. Measured in E1. [status: decided 2026-11-30: follow Java (Q8)]
+- **K2** `BaseParserRuleContext.GetChild(i)` (`parser_rule_context.go:163`): Go checks only `len(prc.children) >= i`, so both `i == len` and negative `i` index out of range; Java checks `i >= 0 && i < size` (`ParserRuleContext.java:207-209`). [status: decided 2026-11-30: follow Java]
+- **K3** Parser error flow and bail (verified): Go stores the error with `SetError` and checks `HasError`; Java throws `RecognitionException`. In Go's bail path, `BailErrorStrategy.Recover` sets a fresh `ParseCancellationException` without the cause (`error_strategy.go:689`). The generated `errorExit` then calls `ReportError` with it (Go.stg:427). That reaches the `default:` branch (`error_strategy.go:105-108`), which calls `GetMessage()`, and that **panics "implement me"** (`errors.go:242-247`). Go.stg:429's `p.SetError(nil)` would also swallow the cancellation. The reviewer also reports that `BaseParser.MatchWildcard` (`parser.go:191-196`) lacks the `HasError` check. Java wraps the cause and unwinds. [status: decided 2026-11-30 for the bail path: follow Java, through the `ParseCancellationError` sentinel (Q3a, option (c)). The `MatchWildcard` item: decided 2026-11-30: follow Java.]
+- **K4** `LexerActionExecutorappend` (`lexer_action_executor.go:45`, "does not match the Java code"): Go appends to the caller's slice, which can overwrite a shared backing array when `cap > len`; Java copies. The reviewer confirms. [status: decided 2026-11-30: follow Java]
+- **K5** `PredictionModegetSingleViableAlt` (`prediction_mode.go:523-536`; the TODO is at line 522), verified: equivalent to Java for every non-empty list of non-empty alt sets. For an empty list, Go returns `ATNInvalidAltNumber` (0) and Java returns -1 (`PredictionMode.java:588-598`). The second reviewer found that every internal caller passes a non-empty list, so the difference is reachable only through direct calls. [status: decided 2026-11-30: follow Java (-1)]
+- **K6** `prediction_context.go:35` "meant to be atomics" (verified): `BasePredictionContextglobalNodeCount`/`BasePredictionContextid` are unused in Go. Java's `id` is used only in `toDOTString()`, which Go lacks. No behavioural difference. [status: closed 2026-11-30: no difference]
+- **K7** `BaseATNState.AddTransition` (`atn_state.go:156-160`), verified: Go writes its "both epsilon and non-epsilon transitions" warning to **`os.Stdin`**, where Java writes to stderr (`ATNState.java:166`), and Go has commented out Java's duplicate-transition check. [status: decided 2026-11-30: follow Java]
+- **K8** `error_strategy.go:465-470`: Go looks only at literal names, so a missing token with only a symbolic name prints `<missing >` (or `<missing undefined>` past the end); Java uses `getVocabulary().getDisplayName(t)` (`DefaultErrorStrategy.java:589`). [status: decided 2026-11-30: follow Java]
+- **K9** `LexerActionExecutor` hash (`lexer_action_executor.go:149`), verified: Java also computes the hash in the constructor (`LexerActionExecutor.java:41-50`). Go's TODO comment is mistaken. No difference. [status: closed 2026-11-30: no difference]
+- **K10** Empty prediction context hash (verified): Go's `BasePredictionContextEMPTY.cachedHash` is computed by a package variable initializer that runs before `init()` sets `_emptyPredictionContextHash`, so it is 0 (`prediction_context_cache.go:3`, `prediction_context.go:14`). Java's is `MurmurHash.finish(MurmurHash.initialize(1), 0)` (`PredictionContext.java:103`). A verbatim Ballerina port reproduces Go's 0 (E18). [status: decided 2026-11-30: follow Java]
+- **K11** `ATNConfig.LEquals` (`atn_config.go:314-325`), verified: returns `true` when both `lexerActionExecutor`s are nil **without** comparing state, alt, context or semantic context; Java checks them (`LexerATNConfig.java:99-103`). [status: decided 2026-11-30: follow Java]
+- **K12** `LexerIndexedCustomAction.equals` (`lexer_action.go:443`) is lower-case, so it doesn't override `Equals`. [status: decided 2026-11-30: follow Java]
+- **K13** `LexerIndexedCustomAction.isPositionDependent` shadows the embedded field (`lexer_action.go:401-427`). [status: decided 2026-11-30: follow Java]
+- **K14** `NoViableAltException` shadows `offendingToken`/`ctx` (`errors.go:127-134`), so `GetOffendingToken()` returns nil. [status: decided 2026-11-30: follow Java]
+- **K15** `BaseParserRuleContext.CopyFrom` (`parser_rule_context.go:85-92`), verified: sets `children = nil`, where Java copies error-node children (`ParserRuleContext.java:95-112`). The reviewer links this to the `ParseTrees/ExtraTokensAndAltLabels` skip. [status: decided 2026-11-30: follow Java]
+- **K16** `DefaultErrorStrategy` lacks `nextTokensContext`/`nextTokensState` (`error_strategy.go:26-30, 198-201, 365`), so expected-token sets after nullable subrules differ. [status: decided 2026-11-30: follow Java]
+- **K17** `BaseParser` lacks `matchedEOF` (`parser.go:150-152, 463-475`), so `ctx.GetStop()` differs on rules ending in EOF. [status: decided 2026-11-30: follow Java]
+- **K18** `GetSourceInterval()` differs when `stop` is nil or `stop < start` (`parser_rule_context.go:310-316`). [status: decided 2026-11-30: follow Java]
+- **K19** `IntervalSet`: `addInterval` merges at most one neighbour, `removeRange` inserts splits out of order, `removeOne` mutates a copy, `toCharString` prepends empty strings, `StringVerbose` tests `== nil` instead of empty, and `elementName` lacks a fallback (`interval_set.go:91-126, 169-197, 199-225, 231-242, 248-280, 318-330`). I verified the `removeOne` item: line 218 assigns `ki.Start` on a copy of the `Interval`, so the write is lost (see the `Interval` row in section 3.5). [status: decided 2026-11-30: follow Java]
+- **K20** `SemanticContext`: `filterPrecedencePredicates` doesn't remove elements, `AND`/`OR` `Equals` lack length checks, and their `String()` slices `s[0:3]` instead of `s[3:]` (`semantic_context.go:178-189, 240-254, 324-336, 390-403, 452-464`). [status: decided 2026-11-30: follow Java]
+- **K21** `CommonTokenStream`, verified: `NextTokenOnChannel` ignores its `channel` parameter (it is `_`) and uses `c.channel` (`common_token_stream.go:207-227`). `GetTokens` loops `i < stop`, so it excludes `stop` (line 162); Java loops `i <= stop` (`BufferedTokenStream.java:288`). `previousTokenOnChannel` has no `Sync`/EOF handling (lines 232-238); Java's syncs and stops at EOF (`BufferedTokenStream.java:342-359`). `Reset` (lines 69-73) clears `tokens` and `fetchedEOF` before `Seek(0)`, discarding the buffered tokens, while Java's `reset()` only calls `seek(0)` (`BufferedTokenStream.java:100-102`). Correction: the review said `Reset` doesn't reset `index`, but `Seek(0)` does set it. [status: decided 2026-11-30: follow Java]
+- **K22** `TokenStreamRewriter`: `reduceToSingleOperationPerIndex` misses `InsertAfterOp` inside a replace, and `""` is conflated with null (`tokenstream_rewriter.go:549-578`). [status: decided 2026-11-30: follow Java]
+- **K23** `BaseLexer`: `notifyListeners` doesn't escape `\n`/`\r`/`\t`; `safeMatch` swallows non-RecognitionException panics; `GetSourceName` returns the grammar file name; and `""` vs null for token text (`lexer.go:150-152, 166-178, 349, 382-389`). [status: decided 2026-11-30: follow Java]
+- **K24** `TreesGetNodeText` bypasses `GetAltNumber()` overrides (`trees.go:46-53`). Per the second reviewer, generated contexts override `GetRuleContext()` to return themselves (Go.stg:1269, 1366), so this affects only hand-written subclasses that override `GetAltNumber()` without `GetRuleContext()`. [status: decided 2026-11-30: follow Java]
+- **K25** Display strings: `DFASerializer.getEdgeLabel` and `ParserATNSimulator.GetTokenName` don't check for empty literal names; `LexerNoViableAltException.String()`; `LexerTypeAction.String()` prints `actionType(N)` where Java prints `type(N)`; `ArrayPredictionContext.String()` prints "nil"; `ReportError`'s `default:` branch prints to stdout (`dfa_serializer.go:71-81`, `parser_atn_simulator.go:1466-1480`, `errors.go:119-125`, `lexer_action.go:147`, `prediction_context.go:259-263`, `error_strategy.go:106`). [status: decided 2026-11-30: follow Java]
+- **K26** `InputStream`: `GetSourceName` hard-codes "Obtained from string", and `GetTextFromTokens` uses token indexes as char indexes (`input_stream.go:136-152`). Correction (verified): the review's third item, that `GetText` doesn't guard `stop < start`, is not a difference. `GetText` (lines 125-134) is a direct port of `ANTLRInputStream.getText` (`ANTLRInputStream.java:206-216`): both return `""` when `stop == start - 1` and fail when `stop < start - 1`. [status: decided 2026-11-30: follow Java]
+- **K27** Collections and visitors, verified in part: `JMap.Put` returns the existing value without overwriting it (`jcollect.go:300-315`), while Java's `HashMap.put` overwrites. `ATNConfigSet.hashCodeConfigs` uses 64-bit `31*h + x` (`atn_config_set.go:228-234`), and so does `ATNConfigComparator.Hash1` (`comparators.go:78-85`; three steps, so no 64-bit overflow, but a different value from Java's; Q8). `JMap.Clear` replaces the store without resetting `len` (`jcollect.go:395-397`). The reviewer also reports that `BaseParseTreeVisitor.VisitChildren` is a no-op (`tree.go:62`). [status: decided 2026-11-30: follow Java (hash items through Q8)]
