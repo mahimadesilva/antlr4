@@ -10,7 +10,7 @@ distribution-version = "2201.14.2"
 [[package]]
 org = "antlr"
 name = "antlr4"
-version = "4.13.3"
+version = "4.13.2"
 dependencies = [
 	{org = "ballerina", name = "lang.value"},
 	{org = "ballerina", name = "test"}

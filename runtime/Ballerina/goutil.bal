@@ -4,7 +4,7 @@
 
 // Replacements for the Go standard library functions the runtime uses. No Go counterpart
 // (PORTING.md D2). Each helper reproduces the Go function's result, except sortSlice, which
-// is stable like Java's sort (PORTING.md section 3.5).
+// is stable like Java's sort (PORTING.md D2).
 
 import ballerina/lang.value;
 
@@ -62,8 +62,8 @@ function sprintSlice((any|error)[] s) returns string {
 }
 
 // Go sort.Slice(s, less). lang.array:sort takes a key function, not a comparator. This is a
-// stable merge sort, like Java's List.sort; Go's sort.Slice is not stable (PORTING.md
-// section 3.5). A typed array such as Item[] can be passed as any[] (E29).
+// stable merge sort, like Java's List.sort; Go's sort.Slice is not stable (PORTING.md D2).
+// A typed array such as Item[] can be passed as any[] (E29).
 function sortSlice(any[] s, function (any, any) returns boolean less) {
     int n = s.length();
     if n < 2 {
@@ -107,23 +107,42 @@ function sortSlice(any[] s, function (any, any) returns boolean less) {
 }
 
 // Go string(rune(r)): U+FFFD for a surrogate, a negative value or a value above 0x10FFFF,
-// where string:fromCodePointInt returns an error (E4).
+// where string:fromCodePointInt returns an error (E4). The range is checked here because
+// string:fromCodePointInt keeps only the low 32 bits of its argument before checking it,
+// so 0x100000041 would give "A" (E32).
 function stringFromRune(int r) returns string {
+    if !isValidCodePoint(r) {
+        return "\u{FFFD}";
+    }
     string|error s = string:fromCodePointInt(r);
     return s is string ? s : "\u{FFFD}";
 }
 
 // Go string(runes) for a []rune, with U+FFFD for each invalid code point.
 function stringFromRunes(int[] runes) returns string {
-    string|error s = string:fromCodePointInts(runes);
-    if s is string {
-        return s;
+    boolean allValid = true;
+    foreach int r in runes {
+        if !isValidCodePoint(r) {
+            allValid = false;
+            break;
+        }
+    }
+    if allValid {
+        string|error s = string:fromCodePointInts(runes);
+        if s is string {
+            return s;
+        }
     }
     string[] parts = [];
     foreach int r in runes {
         parts.push(stringFromRune(r));
     }
     return string:'join("", ...parts);
+}
+
+// A Unicode scalar value: 0 to 0x10FFFF, excluding the surrogates 0xD800 to 0xDFFF.
+function isValidCodePoint(int r) returns boolean {
+    return r >= 0 && r <= 0x10FFFF && (r < 0xD800 || r > 0xDFFF);
 }
 
 // Go math/bits.OnesCount64, treating x as an unsigned 64-bit value.

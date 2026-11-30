@@ -44,6 +44,19 @@ function int32HelpersMatchJava() {
     test:assertEquals(ushr32(-1, 28), 15);
     test:assertEquals(shr32(-1, 28), -1);
     test:assertEquals(shr32(0xFFFFFFFF, 28), -1);
+    // inputs outside the Java int range: only the low 32 bits count, as with a Java (int) cast
+    test:assertEquals(toInt32(int:MIN_VALUE), 0);
+    test:assertEquals(toInt32(int:MAX_VALUE), -1);
+    test:assertEquals(toInt32(0x180000000), -2147483648);
+    test:assertEquals(add32(int:MAX_VALUE, 1), 0);
+    test:assertEquals(shr32(int:MIN_VALUE, 1), 0);
+    // shift counts are masked to 5 bits, so -1 means 31
+    test:assertEquals(shl32(1, -1), -2147483648);
+    test:assertEquals(ushr32(-1, 0), -1);
+    // 16-bit split boundaries in mul32
+    test:assertEquals(mul32(0xFFFFFFFF, 0xFFFFFFFF), 1);
+    test:assertEquals(mul32(0x10000, 0x10000), 0);
+    test:assertEquals(mul32(0xFFFF, 0x10001), -1);
 }
 
 @test:Config {}
@@ -66,6 +79,12 @@ function replaceAllMatchesGo() {
     test:assertEquals(replaceAll("abc", "", "-"), "-a-b-c-");
     test:assertEquals(replaceAll("", "", "-"), "-");
     test:assertEquals(replaceAll("a\nb", "\n", "\\n"), "a\\nb");
+    test:assertEquals(replaceAll("", "x", "y"), "");
+    test:assertEquals(replaceAll("a\u{1F600}b", "", "-"), "-a-\u{1F600}-b-");
+    test:assertEquals(replaceAll("a\u{1F600}b\u{1F600}", "\u{1F600}", "\u{E9}"), "a\u{E9}b\u{E9}");
+}
+
+class Plain {
 }
 
 class Named {
@@ -86,6 +105,11 @@ function sprintMatchesGo() {
     test:assertEquals(sprint(42), "42");
     test:assertEquals(sprint("s"), "s");
     test:assertEquals(sprint(true), "true");
+    test:assertEquals(sprint(false), "false");
+    test:assertEquals(sprint(error("boom")), "boom");
+    // Go would print the struct ("&{}"); a known difference (PORTING.md section 3.4). Inside a
+    // package, value:toString prefixes the module name (E32).
+    test:assertEquals(sprint(new Plain()), "object antlr4:Plain");
     test:assertEquals(sprint(new Named("x")), "Named(x)");
     test:assertEquals(sprintSlice([1, 2, 3]), "[1 2 3]");
     test:assertEquals(sprintSlice(["a", "b"]), "[a b]");
@@ -124,6 +148,17 @@ function runeConversionsMatchGo() {
     test:assertEquals(stringFromRune(0x110000), "\u{FFFD}");
     test:assertEquals(stringFromRunes([0x61, 0x1F600, 0x62]), "a\u{1F600}b");
     test:assertEquals(stringFromRunes([0x61, 0xDFFF, 0x62]), "a\u{FFFD}b");
+    test:assertEquals(stringFromRune(0), "\u{0}");
+    test:assertEquals(stringFromRune(0xD7FF), "\u{D7FF}");
+    test:assertEquals(stringFromRune(0xDFFF), "\u{FFFD}");
+    test:assertEquals(stringFromRune(0xE000), "\u{E000}");
+    test:assertEquals(stringFromRune(0x10FFFF), "\u{10FFFF}");
+    // string:fromCodePointInt keeps only the low 32 bits (E32); these would otherwise give "A" and "\u{0}"
+    test:assertEquals(stringFromRune(0x100000041), "\u{FFFD}");
+    test:assertEquals(stringFromRune(int:MIN_VALUE), "\u{FFFD}");
+    test:assertEquals(stringFromRunes([]), "");
+    test:assertEquals(stringFromRunes([0x100000041]), "\u{FFFD}");
+    test:assertEquals(stringFromRunes([0x61, int:MIN_VALUE]), "a\u{FFFD}");
 }
 
 @test:Config {}
