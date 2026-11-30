@@ -1,20 +1,47 @@
 # Port order
 
-Go runtime files in dependency order, each with a checkbox for its porting status.
+The plan for the whole target, then the Go runtime files in porting order, each with a checkbox for its porting status.
 
-## How the order was computed
+## Plan
 
-The Go files reference each other freely, cycles included, so there is no strict dependency order. The order below is greedy: at each step it takes the unported file that references the fewest package-level symbols (types, functions, variables, constants) declared in files not yet ported. Those symbols would need stubs (PORTING.md section 5, step 6). Ties go to the shorter file. The program that computed it parses the Go package with `go/ast`; it is kept in `runtime/Ballerina/experiments/deporder/` (local only) and run with `go run . <path to runtime/Go/antlr/v4>`.
+Written 2026-11-30. Each phase is done when its check passes. A phase can also stop on a Java/Go disagreement found while porting (PORTING.md section 7).
 
-The "Needs stubs for" column lists those symbols, by the Go file that declares them. It is a lower bound: a stubbed interface type also needs the methods the ported file calls on it, and method calls on structs aren't counted.
+| Phase | Work | Done when | Decisions needed first |
+|-------|------|-----------|------------------------|
+| 0 | Rules and experiments (PORTING.md) | Done. Reviews 1 to 3 triaged. | — |
+| 1 | Runtime bootstrap | Done 2026-11-30 (step 0 below). | — |
+| 2a | Runtime, files 1 to 40 below (about 10.3k of 14.9k lines): the 38 files a lexer test executes, plus `parser_rule_context.go` (a base type that `errors.go` and the trees use) and `ll1_analyzer.go` (used by `atn.go`) | All 40 ported, `bal build` passes, and the only stubs left are parser-side symbols that a lexer test never reaches. | Q17 statistics (before `configuration.go`, file 4), Q21 (before `input_stream.go`, file 12), Q3b (before `errors.go`, `lexer.go`, `lexer_atn_simulator.go`, files 33 to 40) |
+| 3a | Tool, lexer part: `BallerinaTarget.java` (reserved words, escapes per Q13, file extension) and the lexer templates in `Ballerina.stg` (lexer file, class, actions, semantic predicates, serialized ATN) | `mvn install -DskipTests` passes, and a generated lexer for a sample grammar builds against the runtime. | Q2 for the generated lexer (how it reaches `BaseLexer`), Q22 for keyword escaping |
+| 4a | Test infra, lexer part: `Ballerina.test.stg`, `Test.bal.stg` (lexer branch), `BallerinaRunner` (Q16, Q19), `BallerinaRuntimeTests` | **Milestone M1:** the 68 lexer tests pass (LexerExec 46 including 4 custom, LexerErrors 12, SemPredEvalLexer 8, CompositeLexers 2), with no `Ignore` lines in the log. | Whether `sprint` becomes `public` for the `Append` test action (review 3, R3-6); Q14 only if `AtnStatesSizeMoreThan65535` fails |
+| 2b | Runtime, files 41 to 48 (about 4.6k lines) | All ported, `bal build` passes, `stubs.bal` is empty. | — |
+| 3b | Parser templates: parser class, rule functions (`<Rule>Context\|error` with `check`, Q3a), context classes, listeners and visitors | A generated parser for a sample grammar builds and parses. | Q2 for generated parsers and contexts, Q22 for field/method collisions |
+| 4b | Test infra, parser part: `Test.bal.stg` parser branch (tree-shape listener), remaining `Ballerina.test.stg` actions | **Milestone M2:** all 362 runtime tests pass, with no `Ignore` lines. | Q14 if needed |
+| 5 | Wrap-up: `README.md` from `antlrdoc.go`, `doc/ballerina-target.md` and an entry in `doc/targets.md`, a CI job in `.github/workflows/hosted.yml`, and Ballerina's `Ballerina.toml` added to the version-bump steps in `doc/releasing-antlr.md` | CI passes, and `git diff dev` touches no other target's code or templates. | — |
+| 6 | Later: isolation (Q5), performance | Separate plan. | — |
 
-Nothing is testable against the runtime testsuite until the target, templates and runner exist and the lexer and parser paths are complete. Until then, each step is checked by `bal build` (and `bal test` for helpers).
+## How the order was chosen
+
+Decided 2026-11-30, from the third review (R3-2) with one change.
+
+The Go files reference each other freely, cycles included, so there is no strict dependency order. The order is **layered**: base types and interfaces come before the files that embed or implement them, and pure consumers (`file_stream.go`, `dfa_serializer.go`, `diagnostic_error_listener.go`, `trace_listener.go`, `trees.go`) come after what they consume. The change from the review: `tokenstream_rewriter.go` and `prediction_mode.go` move after the lexer, because no lexer code uses them, so the lexer path is complete at file 40 (phase 2a). The order is ported **one file per task**; the review's 10 groups would be 1.8k to 3.4k lines each.
+
+Compared with the earlier greedy order (which minimised package-level symbols to stub):
+- Embedding inversions (a file ported before a type it embeds, forcing a stub of the whole base type): 3 before (`rule_context.go`, `file_stream.go`, `diagnostic_error_listener.go`), 0 now. Checked by the program below.
+- Stubbed members (interface methods and fields, counted by the reviewer with `go/types`): 63 before, 36 for the layered order.
+- Package-level symbols to stub (counted by the program below, a cruder measure): 35 before, 41 now, with at most 12 live at once instead of 15.
+- The lexer, at file 44 of 48 before, is complete at file 40, so 68 tests can run after about 70% of the runtime.
+
+The program that checks an order parses the Go package with `go/ast`. It is kept in `runtime/Ballerina/experiments/deporder/` (local only) and run with `go run . <path to runtime/Go/antlr/v4> =<file1.go>,<file2.go>,...`; given no order, it computes the greedy one. The "Needs stubs for" column lists the package-level symbols a file references that are declared in files not yet ported, by declaring file. It is a lower bound: a stubbed interface type also needs the methods the ported file calls on it, types reached only through return values aren't counted (for example `atn.go` needs `LL1Analyzer`, and `errors.go` needs `ParserATNSimulator`), and method calls on structs aren't counted.
+
+Until milestone M1, each step is checked by `bal build` (and `bal test` for helpers).
 
 ## Bootstrap
 
-- [x] Step 0: `Ballerina.toml` (from `go.mod`), `Package.md`, `int32.bal`, `goutil.bal`, `stubs.bal`, `tests/helpers_test.bal`. `bal build` and `bal test` pass (7 tests). 2026-11-30.
+- [x] Step 0: `Ballerina.toml` (from `go.mod`), `README.md`, `int32.bal`, `goutil.bal`, `stubs.bal`, `tests/helpers_test.bal`. `bal build` and `bal test` pass (7 tests). 2026-11-30.
 
 ## Files
+
+Phase 2a: files 1 to 40. Phase 2b: files 41 to 48.
 
 | # | Done | Go file | Lines | Needs stubs for |
 |---|------|---------|-------|-----------------|
@@ -22,49 +49,49 @@ Nothing is testable against the runtime testsuite until the target, templates an
 | 2 | [ ] | int_stream.go | 16 | |
 | 3 | [ ] | atn_deserialization_options.go | 62 | |
 | 4 | [ ] | configuration.go | 214 | |
-| 5 | [ ] | rule_context.go | 40 | tree.go: RuleNode |
-| 6 | [ ] | file_stream.go | 67 | input_stream.go: InputStream |
-| 7 | [ ] | char_stream.go | 12 | interval_set.go: Interval; token.go: Token |
+| 5 | [ ] | utils.go | 381 | prediction_context.go: PredictionContext; tree.go: TerminalNode |
+| 6 | [ ] | interval_set.go | 330 | token.go: TokenEOF, TokenEpsilon, TokenInvalidType |
+| 7 | [ ] | char_stream.go | 12 | token.go: Token |
 | 8 | [ ] | token_source.go | 17 | common_token_factory.go: TokenFactory; token.go: Token |
-| 9 | [ ] | token.go | 213 | interval_set.go: NewInterval |
-| 10 | [ ] | token_stream.go | 21 | interval_set.go: Interval |
-| 11 | [ ] | common_token_factory.go | 56 | interval_set.go: NewInterval |
-| 12 | [ ] | dfa_serializer.go | 158 | dfa.go: DFA; dfa_state.go: DFAState |
-| 13 | [ ] | interval_set.go | 330 | utils.go: intMax, intMin |
-| 14 | [ ] | tokenstream_rewriter.go | 662 | |
-| 15 | [ ] | input_stream.go | 157 | utils.go: intMin |
-| 16 | [ ] | tree.go | 304 | parser_rule_context.go: ParserRuleContext; recognizer.go: Recognizer |
-| 17 | [ ] | utils.go | 381 | prediction_context.go: PredictionContext |
-| 18 | [ ] | lexer_action.go | 452 | lexer.go: Lexer |
-| 19 | [ ] | lexer_action_executor.go | 173 | lexer.go: Lexer |
-| 20 | [ ] | trace_listener.go | 32 | parser.go: BaseParser; parser_rule_context.go: ParserRuleContext |
-| 21 | [ ] | common_token_stream.go | 450 | lexer.go: Lexer, LexerDefaultTokenChannel |
-| 22 | [ ] | atn_state.go | 461 | atn.go: ATN; jcollect.go: Collectable; transition.go: Transition |
-| 23 | [ ] | atn.go | 177 | ll1_analyzer.go: NewLL1Analyzer; transition.go: RuleTransition |
-| 24 | [ ] | trees.go | 142 | parser.go: Parser; parser_rule_context.go: ParserRuleContext; recognizer.go: Recognizer |
-| 25 | [ ] | parser_rule_context.go | 421 | errors.go: RecognitionException; recognizer.go: Recognizer |
-| 26 | [ ] | jcollect.go | 684 | comparators.go: ObjEqComparator, pContextEqInst; prediction_context.go: PredictionContext |
-| 27 | [ ] | semantic_context.go | 464 | comparators.go: semctxEqInst; recognizer.go: Recognizer |
-| 28 | [ ] | transition.go | 439 | |
-| 29 | [ ] | atn_deserializer.go | 684 | |
-| 30 | [ ] | atn_config.go | 332 | prediction_context.go: PredictionContext |
-| 31 | [ ] | comparators.go | 150 | dfa_state.go: DFAState; prediction_context.go: PredictionContext |
-| 32 | [ ] | dfa_state.go | 170 | atn_config_set.go: ATNConfigSet, NewATNConfigSet |
-| 33 | [ ] | dfa.go | 175 | atn_config_set.go: NewATNConfigSet |
-| 34 | [ ] | atn_config_set.go | 301 | atn_simulator.go: BaseATNSimulator; prediction_context.go: merge |
-| 35 | [ ] | prediction_mode.go | 536 | |
-| 36 | [ ] | diagnostic_error_listener.go | 110 | error_listener.go: DefaultErrorListener; parser.go: Parser |
-| 37 | [ ] | prediction_context.go | 727 | prediction_context_cache.go: BasePredictionContextEMPTY, PredictionContextCache |
-| 38 | [ ] | prediction_context_cache.go | 48 | |
-| 39 | [ ] | atn_simulator.go | 41 | |
-| 40 | [ ] | ll1_analyzer.go | 219 | |
-| 41 | [ ] | error_listener.go | 100 | errors.go: RecognitionException; parser.go: Parser; recognizer.go: Recognizer |
-| 42 | [ ] | recognizer.go | 241 | errors.go: RecognitionException |
-| 43 | [ ] | errors.go | 259 | lexer.go: Lexer; parser.go: Parser |
-| 44 | [ ] | lexer.go | 426 | lexer_atn_simulator.go: ILexerATNSimulator |
-| 45 | [ ] | lexer_atn_simulator.go | 677 | |
-| 46 | [ ] | error_strategy.go | 702 | parser.go: Parser |
-| 47 | [ ] | parser.go | 700 | parser_atn_simulator.go: ParserATNSimulator |
+| 9 | [ ] | token.go | 213 | |
+| 10 | [ ] | token_stream.go | 21 | rule_context.go: RuleContext |
+| 11 | [ ] | common_token_factory.go | 56 | |
+| 12 | [ ] | input_stream.go | 157 | |
+| 13 | [ ] | file_stream.go | 67 | |
+| 14 | [ ] | tree.go | 304 | parser_rule_context.go: ParserRuleContext; recognizer.go: Recognizer; rule_context.go: RuleContext |
+| 15 | [ ] | rule_context.go | 40 | |
+| 16 | [ ] | parser_rule_context.go | 421 | atn.go: ATNInvalidAltNumber; errors.go: RecognitionException; recognizer.go: Recognizer; trees.go: TreesStringTree |
+| 17 | [ ] | jcollect.go | 684 | comparators.go: ObjEqComparator, pContextEqInst; prediction_context.go: PredictionContext |
+| 18 | [ ] | atn_state.go | 461 | atn.go: ATN; transition.go: Transition |
+| 19 | [ ] | transition.go | 439 | semantic_context.go: NewPrecedencePredicate, NewPredicate, PrecedencePredicate, Predicate |
+| 20 | [ ] | atn.go | 177 | lexer_action.go: LexerAction; ll1_analyzer.go: NewLL1Analyzer |
+| 21 | [ ] | semantic_context.go | 464 | comparators.go: semctxEqInst; recognizer.go: Recognizer |
+| 22 | [ ] | prediction_context.go | 727 | comparators.go: pContextEqInst; prediction_context_cache.go: BasePredictionContextEMPTY, PredictionContextCache |
+| 23 | [ ] | prediction_context_cache.go | 48 | comparators.go: pContextEqInst |
+| 24 | [ ] | atn_config.go | 332 | lexer_action_executor.go: LexerActionExecutor |
+| 25 | [ ] | comparators.go | 150 | dfa_state.go: DFAState |
+| 26 | [ ] | atn_config_set.go | 301 | atn_simulator.go: BaseATNSimulator |
+| 27 | [ ] | atn_simulator.go | 41 | dfa.go: DFA; dfa_state.go: NewDFAState |
+| 28 | [ ] | ll1_analyzer.go | 219 | |
+| 29 | [ ] | dfa_state.go | 170 | lexer_action_executor.go: LexerActionExecutor |
+| 30 | [ ] | dfa.go | 175 | dfa_serializer.go: NewDFASerializer, NewLexerDFASerializer |
+| 31 | [ ] | dfa_serializer.go | 158 | |
+| 32 | [ ] | error_listener.go | 100 | errors.go: RecognitionException; parser.go: Parser; recognizer.go: Recognizer |
+| 33 | [ ] | errors.go | 259 | lexer.go: Lexer; parser.go: Parser; recognizer.go: Recognizer |
+| 34 | [ ] | recognizer.go | 241 | |
+| 35 | [ ] | lexer.go | 426 | lexer_atn_simulator.go: ILexerATNSimulator |
+| 36 | [ ] | lexer_action.go | 452 | |
+| 37 | [ ] | lexer_action_executor.go | 173 | |
+| 38 | [ ] | atn_deserializer.go | 684 | |
+| 39 | [ ] | common_token_stream.go | 450 | |
+| 40 | [ ] | lexer_atn_simulator.go | 677 | |
+| 41 | [ ] | tokenstream_rewriter.go | 662 | |
+| 42 | [ ] | prediction_mode.go | 536 | |
+| 43 | [ ] | parser.go | 700 | error_strategy.go: ErrorStrategy, NewDefaultErrorStrategy; parser_atn_simulator.go: ParserATNSimulator; trace_listener.go: NewTraceListener, TraceListener |
+| 44 | [ ] | diagnostic_error_listener.go | 110 | |
+| 45 | [ ] | trees.go | 142 | |
+| 46 | [ ] | trace_listener.go | 32 | |
+| 47 | [ ] | error_strategy.go | 702 | |
 | 48 | [ ] | parser_atn_simulator.go | 1666 | |
 
 ## Not in the order
@@ -74,6 +101,6 @@ Nothing is testable against the runtime testsuite until the target, templates an
 | go.mod | Became `Ballerina.toml` in the bootstrap. |
 | go.sum | No equivalent; Ballerina writes `Dependencies.toml`. |
 | LICENSE | Not copied; the package uses the repository's LICENSE.txt. |
-| antlrdoc.go | Ported into `Package.md` last, once the API it describes exists (PORTING.md section 2). |
+| antlrdoc.go | Ported into `README.md` last, once the API it describes exists (PORTING.md section 2). |
 | mutex.go, mutex_nomutex.go | Dropped; `lock` blocks instead (Q17). |
 | statistics.go, nostatistics.go, stats_data.go | **OPEN Q17.** Left out of the order until decided. `utils.go`'s `isDirectory` goes with `statistics.go`. |
