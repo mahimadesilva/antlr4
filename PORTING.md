@@ -80,7 +80,7 @@ These programs were run on Ballerina 2201.14.2 (Swan Lake Update 14, language sp
 | `foo_bar.go` | `runtime/Ballerina/foo_bar.bal`: same stem, one file per Go file. A Go file that is split or merged is a deviation. |
 | `antlrdoc.go` (package docs) | `runtime/Ballerina/README.md`, the package documentation file that `bal pack` uses by default in 2201.14.2 (it warns that `Package.md` is no longer the default). Changed from `Package.md`, approved 2026-11-30 (review 3, R3-3). |
 | `go.mod` | `runtime/Ballerina/Ballerina.toml`, with no `[build-options] observabilityIncluded` (`bal new` adds it and it pulls in extra packages; section 4 and Q19). |
-| Go-only files (jcollect.go, mutex*.go, *statistics.go, stats_data.go) | `jcollect.go` is ported; `mutex*.go` are dropped in favour of `lock` blocks (Q17, decided). The statistics files are **OPEN Q17**. |
+| Go-only files (jcollect.go, mutex*.go, *statistics.go, stats_data.go) | `jcollect.go` is ported; `mutex*.go` are dropped in favour of `lock` blocks; the three statistics files are dropped, with the stats code in `jcollect.go` (D4). All decided under Q17. |
 | Helpers with no Go counterpart (`int32.bal`, `goutil.bal`; section 3) | New files, each recorded as one deviation. Created in the bootstrap task (section 5, step 0). |
 
 ### Identifiers
@@ -359,7 +359,6 @@ Numbered in the order they were raised. Q1 to Q11 and Q20 to Q23 are design deci
 - **Q2 (generated code only) Replacement for embedding.** Pattern 1 is decided for the runtime (below). Still to decide for generated code: (a) delegate the whole Parser surface from each generated parser, or add a `virt` field to `BaseParser` (a deviation) and pass `self.base`; likewise for generated lexers, which embed `*antlr.BaseLexer` (Go.stg:1487) and are needed first (phase 3a in PORT_ORDER.md), although `BaseLexer` already has Go's `Virt`; (b) how generated `<Rule>Context` classes avoid about 30 delegations each. Before deciding, I suggest measuring a T1-style build with a realistic generated parser.
 - **Q3b Lexer panic payload.** `LexerNoViableAltException` holds mutable objects, which an error can't carry (E3a). Options: (a) store the exception object on the lexer, `panic` a `distinct` sentinel error, `trap` it in `safeMatch`, and re-panic anything else (Go structure); (b) the reviewer's preference: return `int|LexerNoViableAltError` and propagate with `check` across the 2–3 frames from `LexerATNSimulator.Match` (a deviation; avoids catching unrelated runtime panics, and is faster per E3b-6). No recommendation yet; (a) is closer to Go.
 - **Q14 `CustomDescriptors.java:153` (skip-list approval).** `AtnStatesSizeMoreThan65535` lists skipped targets in code: `{"CSharp", "Python3", "Go", "PHP", "Swift", "JavaScript", "TypeScript", "Dart"}`. This counts as a [skip] list. Ballerina is not added now. If the test fails for Ballerina, adding it needs your separate approval.
-- **Q17 (statistics files only).** `statistics.go` / `nostatistics.go` / `stats_data.go`: my recommendation was to port `nostatistics.go` and `stats_data.go` and drop `statistics.go`. The reviewer recommends dropping all three and removing the stats calls (in jcollect.go and configuration.go) as one deviation. Your call. Either way, `isDirectory` (`utils.go:309-328`, which uses `os.Stat`, `os.MkdirAll` and `syscall.ENOENT`) has one caller, `statistics.go:134`, so it is dropped together with `statistics.go`.
 - **Q21 `NewIoStream(io.Reader)`.** No `io.Reader` equivalent. Options: drop it (no test uses it, to be confirmed), or take a `stream` / byte source. Undecided.
 - **Q22 Generated-code names.** Field/method collisions in generated contexts (`expr` field vs `expr()` method), and grammar names that are Ballerina keywords (escaping in `BallerinaTarget`'s reserved-word set). Needs a rule before Ballerina.stg is written.
 
@@ -382,7 +381,8 @@ Decided 2026-11-30 unless dated otherwise, accepting the recommendations as writ
 - **Q13 Escaping.** Override `appendUnicodeEscapedCodePoint` (protected, `Target.java:209-211`) and the char/string escape methods in `BallerinaTarget`; no change to `UnicodeEscapes.java` or `Target.java` (section 3.4). Overriding the string-literal method also avoids the pre-existing bug at `Target.java:181`, which passes the index `i` instead of the code point `c`.
 - **Q15 Go's 8 skipped tests.** Ballerina is not added to any skip list. Any skip needs your separate approval. Skipped tests are reported as passed, so check the test log for `Ignore` lines. The 8 are: `CompositeParsers/ImportedRuleWithAction`, `ParserErrors/ExtraneousInput`, `ParserExec/ListLabelForClosureContext`, `ParseTrees/AltNum`, `ParseTrees/ExtraTokensAndAltLabels`, `Performance/DropLoopEntryBranchInLRRule_4`, `SemPredEvalParser/PredFromAltTestedInLoopBack_1`, and the custom `AtnStatesSizeMoreThan65535`. Several are probably caused by Go bugs listed in section 10 (e.g. `ExtraTokensAndAltLabels` by K15).
 - **Q16 Helper file name.** `BallerinaRunner.getExtension()` returns `"bal"`, and the helper is `Test.bal.stg` (the default would produce `Test.ballerina`; `RuntimeRunner.java:29, 86`).
-- **Q17 (except statistics) Go-only files.** Port `jcollect.go` (shape per Q4). Replace `golang.org/x/exp` with `lang.array` or loops. Drop `mutex.go` / `mutex_nomutex.go` and use `lock` blocks. Each is recorded as a deviation. The statistics files stay open (above).
+- **Q17 (except statistics) Go-only files.** Port `jcollect.go` (shape per Q4). Replace `golang.org/x/exp` with `lang.array` or loops. Drop `mutex.go` / `mutex_nomutex.go` and use `lock` blocks. Each is recorded as a deviation.
+- **Q17 (statistics files).** Decided 2026-12-01: drop all three (`statistics.go`, `nostatistics.go`, `stats_data.go`). Go compiles them only under the `antlr.stats` build tag (`statistics.go:1`); the default build sets `collectStats = false` (`nostatistics.go:7`), so every stats block is dead code there and Java has no counterpart. Consequences, applied when each file is ported: in `jcollect.go`, every `if collectStats { ... }` block is left out, and where it has an `else` (`JPCMap.Put`, `jcollect.go:468-473`) only the `else` body is ported; the `stats *JStatRec` fields of `JStore`, `JMap`, `JPCMap`, `JPCMap2` and `VisitRecord` are left out. `CollectionSource`, `CollectionDescriptor`, `CollectionDescriptors` and the constructors' `cType`/`desc` parameters stay, because they are in `jcollect.go` and are passed by callers. In `configuration.go`, `statsTraceStacks` and `WithStatsTraceStacks` stay (public API; the field is then set but never read, as in Go's default build). `isDirectory` (`utils.go:309-328`) is dropped, because its only caller is `statistics.go:134`. The public `Statistics` variable and its methods disappear; no generated code or test uses them. Recorded as D4, with a D entry in each affected file when it is ported.
 - **Q18 Per-test build time.** Accept about 17 minutes for 362 tests at 8-way parallelism as the expected cost (section 4). Mitigations: the precompiled runtime in the local repository, small generated parsers (Q2), and `bal build --offline` (to be measured).
 - **Q19 Runner details.** BallerinaRunner runs programs with `-Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8` on the bundled JDK 25, located relative to `bal`; doesn't set `observabilityIncluded` in test projects; calls `Processor.run` with an environment where needed; and uses `initRuntime()` to pack and push the runtime (section 4).
 - **Q20 Exact-type tests.** `parser_rule_context.go:178` uses the subtype test from E8 (`value:ensureType` with a `typedesc`), matching Java's `isInstance`; record it as a deviation from Go. `error_strategy.go:106` uses `(typeof e).toString()` with the `typedesc ` prefix removed (E29), after checking the format for a class in another module, unless the K25 decision removes that line. (Format checked in E32: inside a package the name carries the module prefix, `typedesc antlr4:InputMisMatchException`; Java's `getClass().getName()` gives the Java package instead, so the printed name will differ either way. Decide the exact text when `error_strategy.go` is ported.)
@@ -408,7 +408,7 @@ Decided 2026-11-30 unless dated otherwise, accepting the recommendations as writ
 - Kind: added
 - Change: New file with no Go counterpart. Each helper reproduces the Go function's result, except `sortSlice`, which is a stable merge sort (Java's sort is stable; Go's `sort.Slice` is not).
 - Reason: sections 3.1, 3.4 and 3.5; E4, E12, E19, E27, E29, E31, E32
-- Behaviour impact: none. `sortSlice` orders equal elements as Java does, but its only ported caller, `DFA.sortedStates`, sorts unique state numbers (`statistics.go`'s two calls have no Java counterpart, Q17). `stringFromRune(s)` checks the range itself because of E32. Tested in `tests/helpers_test.bal`.
+- Behaviour impact: none. `sortSlice` orders equal elements as Java does, but its only ported caller, `DFA.sortedStates`, sorts unique state numbers (`statistics.go`'s two calls are dropped with that file, D4). `stringFromRune(s)` checks the range itself because of E32. Tested in `tests/helpers_test.bal`.
 
 ### D3: stubs.bal and tests/helpers_test.bal
 - Go: n/a
@@ -418,6 +418,15 @@ Decided 2026-11-30 unless dated otherwise, accepting the recommendations as writ
 - Change: `stubs.bal` holds temporary stubs (section 5, step 6) and is emptied as files are ported. `tests/helpers_test.bal` tests D1 and D2 with `bal test`; it isn't part of the built package.
 - Reason: Q10; the helpers have no Go code to compare against, so they get their own tests
 - Behaviour impact: none
+
+### D4: statistics files dropped
+- Go: `runtime/Go/antlr/v4/statistics.go`, `nostatistics.go`, `stats_data.go`; the `collectStats` blocks and `stats` fields in `jcollect.go`; `isDirectory` (`utils.go:309-328`)
+- Java: n/a (no counterpart)
+- Ballerina: none (not ported)
+- Kind: dropped
+- Change: The statistics collection that Go builds only with the `antlr.stats` tag is left out, together with the code that feeds it and the one helper only it calls. Details in Q17.
+- Reason: Q17, decided 2026-12-01
+- Behaviour impact: none. Go's default build compiles the same code paths (`collectStats = false`). The public `Statistics` API is absent, which no generated code or test uses.
 
 ---
 
