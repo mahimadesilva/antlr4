@@ -5,7 +5,7 @@ Rules for mechanically porting the Go runtime to Ballerina, with Java as the sem
 Status: draft rules, revised after four external reviews (PORTING_REVIEW.md, PORTING_REVIEW_2.md, PORTING_REVIEW_3.md, PORTING_REVIEW_4.md). Most open questions were decided on 2026-11-30 (section 8). Items still marked **OPEN** need a decision before the code they affect is ported.
 
 Contents:
-1. Evidence: Ballerina 2201.14.2 experiments (E1 to E32)
+1. Evidence: Ballerina 2201.14.2 experiments (E1 to E35)
 2. Naming map
 3. Construct map
 4. Toolchain and runner facts
@@ -66,6 +66,9 @@ These programs were run on Ballerina 2201.14.2 (Swan Lake Update 14, language sp
 | E30 | `toString` that takes arguments | A class whose only `toString` is `toString(string[] ruleNames, Ctx? stop)` compiles and the method is callable. `value:toString(c)` and `io:println(c)` ignore it and print `object Ctx`. |
 | E31 | An array literal whose only contextual type is `any` | It gets the inherent type `(any\|error)[]`, so `v is any[]` is false (and `v is anydata[]` too). A typed array (`int[][]`) is an `any[]`. Helpers that test for lists use `(any\|error)[]` (`goutil.bal`'s `sprint`). Found during the bootstrap, 2026-11-30. |
 | E32 | Out-of-range code points; `value:toString` inside a package | `string:fromCodePointInt` and `fromCodePointInts` keep only the low 32 bits of the argument before checking it: `0x100000041` and `-4294967231` give `"A"`, `int:MIN_VALUE` gives `"\u{0}"`, while `-1` and `0x110000` are still errors. Callers that need U+FFFD for every invalid value check the range first (`goutil.bal`'s `stringFromRune`). Separately, inside a package (in its code or its tests) `value:toString` on an object without `toString()` gives `object <module>:Plain`, e.g. `object antlr4:Plain` (E27's single-file program gave `object NoToString`), and `(typeof x).toString()` gives `typedesc <module>:Plain` (E29's single-file program gave no prefix; re-checked in a scratch package, 2026-11-30). Found by the third review (R3-1) and in the bootstrap tests, 2026-11-30. |
+| E33 | Module variable from a struct literal; `bal` exit codes on Windows | Calling an anonymous function inline in an initializer, `T v = (function () returns T { ... })();`, is a parse error (`missing binary operator`). A named module function that does `T t = new;`, assigns the fields and returns `t` works as the initializer (e33b). Separately, `bal build` and `bal run` (the `bal.bat` wrapper) **exit 0 when compilation fails** when started as a process, from PowerShell or `Start-Process`; only `call bal ...` inside `cmd` sees errorlevel 1, because `bal.bat` ends with a bare `exit /b`. Judge a build by its output (`ERROR [` lines, `error: compilation contains errors`), not by its exit code. Found while porting `atn_deserialization_options.go`, 2026-12-01. |
+| E34 | Parameters, and constructs used by `utils.bal` | Assigning to a function parameter is a compile error: `cannot assign a value to function argument 'key'` (parameters are final). A method may be named `'equals` (quoted, since `equals` is a query keyword) or `or`. `self.data[0] \|= x`, `h ^= 3` and the other compound bitwise assignments work. `setLength(2)` on a fresh `any[]` fills it with `()`. Found while porting `utils.go`, 2026-12-01. |
+| E35 | `#` documentation comments | Once a function has a `#` doc comment, the compiler warns for every parameter without a `# + name - ...` line (`undocumented parameter 'a'`), for a missing `# + return - ...` (`undocumented return parameter`), and for a documented parameter that doesn't exist (`no such documentable parameter 'c'`). A function with no `#` comment, or with only `//` comments, gets no warning. Checked 2026-12-01, for the question of using `#` docs instead of Q9's `//` comments. |
 | T1 | Build and run cost | See section 4. |
 
 ---
@@ -94,6 +97,7 @@ These programs were run on Ballerina 2201.14.2 (Swan Lake Update 14, language sp
 | Unexported field `text` | Field `text` with no qualifier | **Never `private`** in the first pass, because it would block inclusion (E2c). Isolated classes need private fields instead (E14, Q5). |
 | Field with a leading underscore, `_SyntaxErrors` | `_SyntaxErrors` | Kept verbatim. Leading-underscore names are legal (E9). |
 | Package-level `var` (exported `CommonTokenFactoryDEFAULT`, `ATNInvalidAltNumber`, or unexported) | Module-level variable with the same name, verbatim | Like constants, so they can be grepped against Go. Exported ones get `public`: `public` mutable and `public final` module variables compile (E29). Per the reviewer (not re-checked), the compiler warns when a public variable has a non-public type, so the type must be public too. |
+| Unexported type used in an exported signature (`runtimeOption` and `runtimeConfiguration` in `configuration.go`'s `With...` functions) | The type keeps its name but gets `public`; its unexported fields stay without a qualifier, so other modules still can't reach them | Go allows this; Ballerina compiles it but warns `attempt to expose non-public symbol` for every use (measured 2026-12-01 in `configuration.bal`). Keep builds free of warnings, so new ones are noticed. Record each type. (Added 2026-12-01.) |
 | Receiver `b *BaseLexer`, `p *BaseParser`, or unnamed (`func (*InputStream) M()`, `input_stream.go:150`) | `self` | |
 | Parameters: grouped `(a, b int)`, unnamed in an interface method (`LA(int) int`, `int_stream.go:9`) | `int a, int b`. An unnamed parameter takes the name used by the Go implementation (or, if there are several, the Java declaration) | Object-type parameters need names (E24); the implementing class may use different names. |
 | Constructor `NewX(args) *X` | `public function newX(args) returns X` that builds the object with `new` | The function and its body are kept as written, and the class `init` stays minimal. |
@@ -105,6 +109,7 @@ These programs were run on Ballerina 2201.14.2 (Swan Lake Update 14, language sp
 | Zero-argument `String() string` method | `toString()` (Q7, decided), so that `.toString()` and `io:println` pick it up (E12). Record it as a naming deviation. | String templates don't call it (E27). |
 | `String(...)` with arguments (3: `dfa.go:161`, `parser_rule_context.go:324`, `rule_context.go:39`) | `toString(...)` with the same parameters (Q7, decided), which compiles (E30) and matches Java's `toString(List<String>, RuleContext)`. None of these types also has a zero-argument `String()`. | `value:toString` and `io:println` ignore a `toString` that takes arguments (E30). |
 | Name that is a Ballerina keyword | Quoted identifier: `'match`, `'equals`, `'type`, `'start`, `'source`, `'lock`, `'rollback`, and locals such as `'is` (`input_stream.go:27`) | Never rename a keyword clash; quote it. Known hits are in E7. Exceptions that can't be quoted: `init` as a method name (E13; rename and record it) and `_` as a name (next row). |
+| Go code that assigns to a parameter (`key = "k-" + key`, `utils.go:214`; `s = strings.Replace(s, ...)`, `utils.go:235`) | Rename the parameter `<name>0` and make the first statement `T <name> = <name>0;`, so the rest of the body stays as Go wrote it | Ballerina parameters are final (E34). Only parameters the body assigns are renamed. If `<name>0` is already used in the function, add another `0` (`<name>00`). The rename doesn't need a D entry, but it isn't invisible: Ballerina has named arguments, so a public function shows `<name>0` to named-argument callers and in phase 5's `#` docs (`escapeWhitespace(s0, ...)`). That is accepted to keep bodies line for line with Go; phase 5 may revisit public names. (Added 2026-12-01; fallback and caveat added 2026-12-01, approved, review R-2to11-9.) |
 | Blank parameter `_` | `_p1`, `_p2`, ... in parameter order | `_` is a keyword (E13). |
 | Local that shadows an outer local (Go `:=` in an inner scope) | Rename the inner one by appending `2` (then `3`, ...) | Ballerina forbids shadowing (E21). Record each case as a naming deviation. |
 | Field/method name clash (8 cases, E7) | Keep the method name (it is API) and rename the field with a trailing underscore (`index_`) (Q7, decided). Record each case as a deviation. |
@@ -196,6 +201,7 @@ Mapping:
 | nil slice or map that Go tests with `== nil` | `T[]?` / `map<T>?`. Otherwise use a non-optional, initialised `[]` / `{}`. Go's `len(x)` and `range x` accept nil, but Ballerina rejects `.length()` and `foreach` on `T[]?`: narrow a local copy first (E22), e.g. `int n = x is () ? 0 : x.length();`. |
 | Struct fields | Every class field gets Go's zero value as its default (`0`, `""`, `false`, `()` for pointers and interfaces, `[]`/`{}` only where the previous row allows), because a field with no default must be set in `init` (E2b). A field holding a struct by value is initialised with that struct's constructor. |
 | Struct literal or `new(T)` without a `NewT` function (`TokenSourceCharStreamPair`, `lexer.go:61`) | `T t = new;` followed by one assignment per field named in the literal, in the literal's order. The class `init` stays minimal (section 2). |
+| Struct literal with field values as a package-level `var` initializer (`atn_deserialization_options.go:9`, `configuration.go:16`, `jcollect.go:592`, `prediction_context_cache.go:3`) | The module variable is initialized by a call to a module function `<goVarName>Literal()` with the first letter lower-cased (`BasePredictionContextEMPTY` → `basePredictionContextEMPTYLiteral()`), declared right after the variable, whose body applies the previous row and returns the object. A map or slice literal whose elements are struct literals (`jcollect.go:47`) is built whole inside the function the same way (changed 2026-12-01, approved; review R-2to11-9). Statements can't appear at module level, and an anonymous function can't be called inline (E33). Initializing in `init()` instead would change the initialization order (E18). An empty literal `&T{}` is just `new`. Record each one. (Added 2026-12-01.) |
 | Value struct with value-receiver methods: `Interval` (`interval_set.go:12-42`) is the only one; `ParseCancellationException` has value receivers but is used through pointers | A class whose instances are **never mutated once stored or shared**, because Go copies the struct on every assignment and Ballerina would share one object. Go mutates an `Interval` field in two places: `interval_set.go:103` writes through the slice (port as `self.intervals[k] = newInterval(v.'start, <old stop>)`, which is the same behaviour), and `interval_set.go:218` writes to a local copy, so in Go the write is lost (part of K19; follow the K19 decision, and never port it as a write to the shared object). |
 | Interface | Object type (structural). |
 | Type assertion `x.(T)` | `<T>x` (panics on failure, as Go does). |
@@ -212,6 +218,7 @@ Mapping:
 | `delete(m, k)` | `_ = m.removeIfHasKey(k);`. **Never `m.remove(k)`**, which panics on a missing key (E19). |
 | `make([]T, n)` for object or interface elements | `T?[]` filled to length n with `()`, or build with `push`. Writing past the end of an array whose type has no filler value panics (E16). |
 | `make([]int, n)` (and other simple element types) | `int[] a = []; a.setLength(n);` on a **fresh** array, which fills with the zero value (E26). |
+| `make([]T, n)` where `T` has a filler value but isn't simple (`any`, `T?`; `utils.go:224`) | The same `setLength(n)` on a fresh array, which fills with `()` (E34). Otherwise build with `push`. (Added 2026-12-01, review R-2to11-8.) |
 | `interface{}` | `any`. |
 | Sub-slices `s[a:b]`, `s[:b]`, `s[a:]` | `s.slice(a, b)`, `s.slice(0, b)`, `s.slice(a)`. `slice` copies where Go aliases (see the aliasing row). |
 | `copy(dst, src)`, `cap(s)`, 3-argument `make`, `append(s[:k], ...)` splices | Explicit loops or `lang.array` functions (`push`, `pop`, `shift`, `slice`). `cap` has no equivalent; port the logic it guards. Record each splice. |
@@ -241,6 +248,7 @@ Mapping:
 | `for i := 0; i < n; i++ { }` (89 three-clause loops) | `foreach int i in 0 ..< n` when the loop counts up by 1, the loop variable isn't modified in the body, the condition is a single `i < n`, and `n` doesn't change; otherwise `int i = 0; while i < n { ...; i += 1; }`. Descending loops (`utils.go:173`) and compound conditions always use `while`. **In the `while` form, every `continue` must be preceded by the post statement (`i += 1`)**, because Go runs the post statement on `continue`. The reviewer counted 22 `continue`s in 12 three-clause loops; two of them, `tokenstream_rewriter.go:572` and `:623`, are in loops with the compound condition `j < i && j < len(rewrites)` and would loop forever without it. |
 | `for i, v := range s` / `for _, v := range s` / `for i := range s` over a slice | `foreach int i in 0 ..< s.length() { T v = s[i]; ... }` / `foreach T v in s` / `foreach int i in 0 ..< s.length()`. Go evaluates `len(s)` once, and so does `0 ..< s.length()`. Where the body changes `s`, use the index form, so the elements read match Go's. A nil slice needs the narrowing in section 3.5. |
 | `for k, v := range m` over a map | `foreach var [k, v] in m.entries()` (E29). Keys are strings (section 3.5), so convert back where Go uses the key as an `int`. Iteration order: see section 3.5. |
+| `for _, v := range m` over a map (values only; `utils.go:226`) | `foreach T v in m` (E34 shows the same values; iteration order as above). (Added 2026-12-01, review R-2to11-8.) |
 | Function-local `const` (`utils.go:279-284`) | A local `final int` with the same name. Ballerina allows `const` only at module level (E25). |
 | `for cond { }` / `for { }` | `while cond { }` / `while true { }`. |
 | `for ok := true; ok; ok = ... { }` (do-while shape, also in Go.stg) | `boolean ok = true; while ok { ...; ok = ...; }`. |
@@ -275,6 +283,7 @@ These are not porting rules yet. They are facts to settle before writing the tem
 - **Never write `.bal` files with a UTF-8 BOM.** It breaks compilation; the error depends on the first token, e.g. `documentation and annotations are not allowed for 'import declaration'` or `missing function keyword`. PowerShell 5.1's `Set-Content -Encoding utf8` writes a BOM. Use the Write tool or `[IO.File]::WriteAllText(path, text, (New-Object Text.UTF8Encoding($false)))`.
 - `bal new` writes `[build-options] observabilityIncluded = true` into `Ballerina.toml`, which makes builds pull in the observability packages. Leave it out of the runtime package and of test projects (Q19).
 - To run a program with UTF-8 output: `java -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -jar x.jar` (E4).
+- **`bal` exits 0 on compile errors** when started as a process on Windows (E33). Check builds by their output, and BallerinaRunner must detect build failures from the output (or run `bal` through `cmd /c call`), not from the exit code alone.
 - Local package flow, verified: `bal pack`, then `bal push --repository=local`, and the consumer's `Ballerina.toml` declares `[[dependency]] org/name/version` with `repository = "local"`. Re-pushing the **same version** after a change is picked up by fresh consumer builds.
 - Runner hooks (checked in the test infra): `RuntimeRunner.initRuntime()` (line 298) is the one-time hook for `bal pack` + `bal push --repository=local`. `runCommand` (the two overloads at lines 334-349; the call is at line 341) calls `Processor.run(command, workPath)` **without** the environment from `getExecEnvironment()`, so BallerinaRunner must call `Processor.run(cmd, dir, env)` itself where it needs environment variables, as GoRunner does.
 - Timings (T1), on a 16-core machine with a warm dependency cache. The reviewer reproduced the hello-world rows (9.9 s, 4.5 s, 5.1 s, 1.1 s) but did not run the local-repository rows.
@@ -430,6 +439,276 @@ Decided 2026-11-30 unless dated otherwise, accepting the recommendations as writ
 - Reason: Q17, decided 2026-12-01
 - Behaviour impact: none. Go's default build compiles the same code paths (`collectStats = false`). The public `Statistics` API is absent, which no generated code or test uses.
 
+### D5: ATNDeserializationOptions field and variable renames
+- Go: `runtime/Go/antlr/v4/atn_deserialization_options.go:9, 12-14` `defaultATNDeserializationOptions`, fields `readOnly`, `verifyATN`, `generateRuleBypassTransitions`
+- Java: n/a
+- Ballerina: `runtime/Ballerina/atn_deserialization_options.bal` `defaultATNDeserializationOptions_`, `readOnly_`, `verifyATN_`, `generateRuleBypassTransitions_`
+- Kind: naming
+- Change: Trailing underscore on the three fields, which clash with their getters, and on the variable, which clashes with `defaultATNDeserializationOptions()`.
+- Reason: Q7, E7 (collisions)
+- Behaviour impact: none (all unexported)
+
+### D6: defaultATNDeserializationOptionsLiteral
+- Go: `runtime/Go/antlr/v4/atn_deserialization_options.go:9` `ATNDeserializationOptions{true, true, false}`
+- Java: n/a
+- Ballerina: `runtime/Ballerina/atn_deserialization_options.bal` `defaultATNDeserializationOptionsLiteral`
+- Kind: added
+- Change: The package-level struct literal becomes a module function that builds the object field by field.
+- Reason: section 3.5 (package-level struct literal rule), E33
+- Behaviour impact: none; it runs in the module-variable phase, as Go's initializer does (E18)
+
+### D7: field-by-field copy in newATNDeserializationOptions
+- Go: `runtime/Go/antlr/v4/atn_deserialization_options.go:58` `*o = *other`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/ATNDeserializationOptions.java:29-32` copy constructor
+- Ballerina: `runtime/Ballerina/atn_deserialization_options.bal` `newATNDeserializationOptions`
+- Kind: language
+- Change: The struct value copy becomes three field assignments, followed by Go's `readOnly = false`.
+- Reason: section 3.5 (struct value copy)
+- Behaviour impact: none
+
+### D8: newATNDeserializationOptions(()) sets verifyATN
+- Go: `runtime/Go/antlr/v4/atn_deserialization_options.go:55-62` `NewATNDeserializationOptions`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/ATNDeserializationOptions.java:24-27` `ATNDeserializationOptions()`
+- Ballerina: `runtime/Ballerina/atn_deserialization_options.bal` `newATNDeserializationOptions`
+- Kind: java-over-go
+- Change: An `else` branch that Go lacks sets `verifyATN_ = true` when `other` is nil.
+- Reason: K31
+- Behaviour impact: options built from nothing verify the ATN, as in Java. No runtime caller in Go; no test.
+
+### D9: defaultATNDeserializationOptions returns the shared instance
+- Go: `runtime/Go/antlr/v4/atn_deserialization_options.go:51-53` `DefaultATNDeserializationOptions`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/ATNDeserializationOptions.java:35-37` `getDefaultOptions`
+- Ballerina: `runtime/Ballerina/atn_deserialization_options.bal` `defaultATNDeserializationOptions`
+- Kind: java-over-go
+- Change: Returns `defaultATNDeserializationOptions_` itself instead of a mutable copy made by `newATNDeserializationOptions`.
+- Reason: K32
+- Behaviour impact: setters on the result panic, as in Java. No caller in Go; no test.
+
+### D10: setReadOnly follows makeReadOnly
+- Go: `runtime/Go/antlr/v4/atn_deserialization_options.go:21-26` `SetReadOnly`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/ATNDeserializationOptions.java:43-45` `makeReadOnly`
+- Ballerina: `runtime/Ballerina/atn_deserialization_options.bal` `setReadOnly`
+- Kind: java-over-go
+- Change: The condition `if opts.readOnly` becomes `if self.readOnly_ && !readOnly`, so `setReadOnly(true)` never panics and a read-only object can't be made mutable.
+- Reason: K33
+- Behaviour impact: `setReadOnly(true)` on a read-only object no longer panics. No caller in Go; no test.
+
+### D11: read-only panic message
+- Go: `runtime/Go/antlr/v4/atn_deserialization_options.go:23, 34, 45` `"cannot mutate read only ATNDeserializationOptions"`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/ATNDeserializationOptions.java:65-69` `throwIfReadOnly`
+- Ballerina: `runtime/Ballerina/atn_deserialization_options.bal` `setReadOnly`, `setVerifyATN`, `setGenerateRuleBypassTransitions`
+- Kind: java-over-go
+- Change: The three panics carry Java's message `"The object is read only."`. Go's inline checks are kept rather than Java's `throwIfReadOnly` helper.
+- Reason: K34
+- Behaviour impact: the panic text differs from Go's. No test reaches it.
+
+### D12: runtimeConfigLiteral
+- Go: `runtime/Go/antlr/v4/configuration.go:16-18` `runtimeConfiguration{lRLoopEntryBranchOpt: true}`
+- Java: n/a
+- Ballerina: `runtime/Ballerina/configuration.bal` `runtimeConfigLiteral`
+- Kind: added
+- Change: The package-level struct literal becomes a module function that sets the one named field.
+- Reason: section 3.5 (package-level struct literal rule), E33
+- Behaviour impact: none
+
+### D13: runtimeConfiguration and runtimeOption are public
+- Go: `runtime/Go/antlr/v4/configuration.go:3, 20` `runtimeConfiguration`, `runtimeOption` (unexported)
+- Java: n/a
+- Ballerina: `runtime/Ballerina/configuration.bal` `runtimeConfiguration`, `runtimeOption`
+- Kind: language
+- Change: Both types are `public`, because the public `configureRuntime` and `with...` functions use them. The fields stay module-private.
+- Reason: section 2 (unexported type in an exported signature)
+- Behaviour impact: none; other modules can name the types but can't read or set the configuration except through the `with...` options, as in Go
+
+### D14: IntStack methods become functions
+- Go: `runtime/Go/antlr/v4/utils.go:34-50` `type IntStack []int`, `(*IntStack).Pop`, `(*IntStack).Push`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/misc/IntegerStack.java` (K37: no observable difference)
+- Ballerina: `runtime/Ballerina/utils.bal` `IntStack`, `intStackPop`, `intStackPush`
+- Kind: language
+- Change: The methods on the named slice type become module functions taking the stack. `*s = (*s)[0:l]` becomes `s.pop()` and `append` becomes `s.push(e)`, which mutate the caller's array in place. `Pop`'s `(int, error)` becomes `int|error`, so `return 0, ErrEmptyStack` returns only the error.
+- Reason: section 2 (named non-struct type with methods), section 3.3 (error returns)
+- Behaviour impact: none. Callers write `intStackPop(s)` instead of `s.Pop()`.
+
+### D15: BitSet.String becomes toString
+- Go: `runtime/Go/antlr/v4/utils.go:189` `(*BitSet).String`
+- Java: n/a (`java.util.BitSet.toString` gives the same `{1, 2}` format)
+- Ballerina: `runtime/Ballerina/utils.bal` `BitSet.toString`
+- Kind: naming
+- Change: Renamed per Q7.
+- Reason: Q7, E12
+- Behaviour impact: none
+
+### D16: MurmurHash with Java's signed 32-bit values
+- Go: `runtime/Go/antlr/v4/utils.go:278-307` `murmurUpdate`, `murmurFinish`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/misc/MurmurHash.java` `update(int, int)`, `finish`
+- Ballerina: `runtime/Ballerina/utils.bal` `murmurUpdate`, `murmurFinish`
+- Kind: java-over-go
+- Change: Go's `uint32` arithmetic is written with the int32.bal helpers, so the results are Java's signed values. `uint32(x)` becomes `toInt32(x)`, `*` becomes `mul32`, `<<` becomes `shl32`, Go's unsigned `>>` becomes `ushr32`, and `+` becomes `add32`. The function-local `const`s become `final int` locals (E25). Checked against Java's values in `tests/utils_test.bal`.
+- Reason: K1, Q8
+- Behaviour impact: hashes equal Java's, e.g. `[1]` hashes to -68075478 where Go gives 4226891818 (E1). Hash values don't reach test output directly.
+
+### D17: BitSet.minValue returns -1 for an empty set
+- Go: `runtime/Go/antlr/v4/utils.go:140` `return 2147483647`
+- Java: `java.util.BitSet.nextSetBit(0)`, as Java's callers use it (K36)
+- Ballerina: `runtime/Ballerina/utils.bal` `BitSet.minValue`
+- Kind: java-over-go
+- Change: The final `return` gives -1 instead of 2147483647.
+- Reason: K36
+- Behaviour impact: none through the runtime's callers, which all pass non-empty sets
+
+### D18: tests/utils_test.bal
+- Go: n/a
+- Java: n/a
+- Ballerina: `runtime/Ballerina/tests/utils_test.bal`
+- Kind: added
+- Change: `bal test` checks that the ported MurmurHash gives Java's values and that BitSet prints and compares as Java's does, until the runtime test suite can run (milestone M1). It isn't part of the built package.
+- Reason: D16 and D17 depart from Go, so Go's behaviour can't serve as the check
+- Behaviour impact: none
+
+### D19: pcSliceEqual handles nil elements explicitly
+- Go: `runtime/Go/antlr/v4/utils.go:375-379` `v.Equals(s2[i])`
+- Java: `java.util.Arrays.equals(Object[], Object[])`, called by `ArrayPredictionContext.equals` (`ArrayPredictionContext.java:77-78`)
+- Ballerina: `runtime/Ballerina/utils.bal` `pcSliceEqual`
+- Kind: language
+- Change: Ballerina can't call a method on `()`, so a nil `v` gets its own branch: equal to a nil `s2[i]` (as Go's nil receiver is, through `p == other`) and unequal to a non-nil one, where Go would dereference nil and crash and Java returns false. Array parents can be nil (Go `prediction_context.go:515, 519`; Java `PredictionContext.java:310, 317`).
+- Reason: section 3.5 (nil); Java for the crash case
+- Behaviour impact: none in practice: return states are compared first (`intSlicesEqual`), and a nil parent always goes with the `$` return state, so a nil parent is only ever compared with a nil parent
+
+### D20: Interval.String and IntervalSet.String become toString
+- Go: `runtime/Go/antlr/v4/interval_set.go:31, 227` `Interval.String`, `(*IntervalSet).String`
+- Java: n/a
+- Ballerina: `runtime/Ballerina/interval_set.bal` `Interval.toString`, `IntervalSet.toString`
+- Kind: naming
+- Change: Renamed per Q7.
+- Reason: Q7, E12
+- Behaviour impact: none
+
+### D21: IntervalSet.intervals is never nil
+- Go: `runtime/Go/antlr/v4/interval_set.go:46, 55, 92, 129, 148, 172, 200, 233` `intervals []Interval` and its `== nil` tests
+- Java: `runtime/Java/src/org/antlr/v4/runtime/misc/IntervalSet.java` `intervals` (always a list; `isNil()` means empty)
+- Ballerina: `runtime/Ballerina/interval_set.bal` `IntervalSet.intervals`
+- Kind: java-over-go
+- Change: The field is a non-optional `Interval[]` that starts as `[]`, and each Go `== nil` / `!= nil` test becomes a length test. Under K19, `StringVerbose` must test for an empty set; in every other method nil and empty already behave the same. `getIntervals()` returns `[]` where Go returns nil, and no Go code calls it.
+- Reason: K19; avoids the field-narrowing copies that `Interval[]?` would need in every method (E22)
+- Behaviour impact: a set whose last interval was removed prints `{}`, as in Java; Go's slice is then empty but not nil, so Go indexed an empty name list and panicked (K19)
+
+### D22: Java's Interval helpers on Interval
+- Go: n/a (`runtime/Go/antlr/v4/interval_set.go:12-42` has only `Contains`, `String`, `Length`)
+- Java: `runtime/Java/src/org/antlr/v4/runtime/misc/Interval.java` `equals`, `startsBeforeDisjoint`, `startsAfterDisjoint`, `disjoint`, `adjacent`, `union`
+- Ballerina: `runtime/Ballerina/interval_set.bal` `Interval.'equals`, `startsBeforeDisjoint`, `startsAfterDisjoint`, `disjoint`, `adjacent`, `union`
+- Kind: added
+- Change: Six module-private methods that Java's `add` algorithm uses (D23), each rewritten for Go's half-open intervals (Java's `[a, b]` is `[Start, Stop)` with `Stop = b+1`); the Java expression is kept in a comment where it changed.
+- Reason: K19
+- Behaviour impact: none by themselves
+
+### D23: addInterval is Java's IntervalSet.add
+- Go: `runtime/Go/antlr/v4/interval_set.go:91-126` `addInterval`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/misc/IntervalSet.java` `add(Interval)`
+- Ballerina: `runtime/Ballerina/interval_set.bal` `IntervalSet.addInterval`
+- Kind: java-over-go
+- Change: The body is Java's algorithm and comments (Go's are dropped with its code). Java skips an empty interval, returns on an equal one, merges with every following neighbour it touches, and inserts before the first interval it precedes. Java's `ListIterator` calls become index operations: `iter.set` → `self.intervals[k] = ...`, `iter.remove` → `remove(k + 1)`, and `iter.add` → a splice through `slice` and spread. Go merged at most one neighbour.
+- Reason: K19
+- Behaviour impact: sets built by many `add` calls match Java's; checked in `tests/interval_set_test.bal` (D30)
+
+### D24: removeRange is Java's subtract for one interval
+- Go: `runtime/Go/antlr/v4/interval_set.go:169-197` `removeRange`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/misc/IntervalSet.java` `subtract(IntervalSet, IntervalSet)`
+- Ballerina: `runtime/Ballerina/interval_set.bal` `IntervalSet.removeRange`
+- Kind: java-over-go
+- Change: An empty or reversed interval (`v.stop <= v.'start`) returns at once, as Java's `subtract` does for an empty right-hand set; Go corrupted the set (review R-2to11-1). Go's single-element shortcut to `removeOne` and its nil test stay; the loop is Java's `subtract` loop for a single right-hand interval (its `rightI++` becomes `return`), with Java's comments. A split inserts the right part **after** the left (Go inserted it before), through a `slice`/spread splice. Java's `complement(min, max)` is `of(min, max).subtract(this)`, so Go's `complement`, which calls `removeRange` once per interval, now gives Java's result.
+- Reason: K19
+- Behaviour impact: `complement` (used by `ll1_analyzer.go:199` for `~` sets) matches Java; Go could leave intervals unsorted or skip removals. Checked in D30's tests.
+
+### D25: removeOne splits as Java's remove does
+- Go: `runtime/Go/antlr/v4/interval_set.go:216-221` (the `v < ki.Stop-1` branch); also line 208
+- Java: `runtime/Java/src/org/antlr/v4/runtime/misc/IntervalSet.java` `remove(int)` ("if in middle a..x..b, split interval")
+- Ballerina: `runtime/Ballerina/interval_set.bal` `IntervalSet.removeOne`
+- Kind: java-over-go
+- Change: The branch sets `[Start, v)` and adds `[v+1, Stop)` through `addInterval`, as Java does. Go wrote `ki.Start` on a copy (lost) and inserted the left part before the unchanged original; its `// i.intervals.splice(k, 0, x)` comment is dropped with that code. The deletion splice at line 208, `append(i.intervals[0:k], i.intervals[k+1:]...)`, becomes `self.intervals.remove(k)`, the same behaviour (review R-2to11-5).
+- Reason: K19 (section 3.5, `Interval` row)
+- Behaviour impact: removing a middle element works; Go left it in the set
+
+### D26: display fixes in StringVerbose, toCharString and elementName
+- Go: `runtime/Go/antlr/v4/interval_set.go:233, 249, 318-330`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/misc/IntervalSet.java` `toString(boolean)`, `elementName(Vocabulary, int)`; `runtime/Java/src/org/antlr/v4/runtime/VocabularyImpl.java:156-175` `getDisplayName`
+- Ballerina: `runtime/Ballerina/interval_set.bal` `stringVerbose`, `toCharString`, `elementName`
+- Kind: java-over-go
+- Change: `stringVerbose` tests for an empty set (D21). `toCharString` starts with no names, where Go's `make([]string, len)` put empty strings first. `elementName` falls back as `getDisplayName` does: literal name, then symbolic name (each only when in range and not `""`, Go's stand-in for null), then the number. Go indexed `symbolicNames[a]` unchecked.
+- Reason: K19
+- Behaviour impact: expected-token names for a token with no name print its number, as in Java, where Go printed `""` or panicked (e.g. on `GetExpectedTokenNames`, `Go.test.stg:84`, which passes nil symbolic names)
+
+### D27: braces counted by elements
+- Go: `runtime/Go/antlr/v4/interval_set.go:275, 297` `len(names) > 1`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/misc/IntervalSet.java` `toString(boolean)` `this.size()>1`
+- Ballerina: `runtime/Ballerina/interval_set.bal` `toCharString`, `toIndexString`
+- Kind: java-over-go
+- Change: The condition is `self.length() > 1` (elements), not the number of names (intervals). `toTokenString` already counted elements and is unchanged.
+- Reason: K38
+- Behaviour impact: a set holding one range prints `{1..5}` as in Java, where Go printed `1..5`
+
+### D28: read-only checks
+- Go: `runtime/Go/antlr/v4/interval_set.go:91, 169, 199` (no check)
+- Java: `runtime/Java/src/org/antlr/v4/runtime/misc/IntervalSet.java` `add(int)`, `add(Interval)`, `remove(int)`
+- Ballerina: `runtime/Ballerina/interval_set.bal` `addInterval`, `removeRange`, `removeOne`
+- Kind: java-over-go
+- Change: Each starts with `if self.readOnly { panic error("can't alter readonly IntervalSet"); }`, which covers every mutator (`addOne`, `addRange`, `addSet` and `complement` go through them).
+- Reason: K39
+- Behaviour impact: changing a cached read-only set panics, as Java throws; no known caller does it
+
+### D29: toCharString code points
+- Go: `runtime/Go/antlr/v4/interval_set.go:260, 267, 269` `sb.WriteRune(rune(v.Start))`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/misc/IntervalSet.java` `toString(boolean)` `appendCodePoint(a)`
+- Ballerina: `runtime/Ballerina/interval_set.bal` `toCharString`
+- Kind: language
+- Change: `stringFromRune`, which gives Go's U+FFFD for an invalid code point (section 3.4). Java writes a lone surrogate for U+D800 to U+DFFF and throws for a negative value or one above U+10FFFF (e.g. a range starting at EOF).
+- Reason: section 3.4 (`string(r)` rule), E4, E32
+- Behaviour impact: only for sets printed as characters (`elemsAreChar`), which no Go caller requests
+
+### D30: tests/interval_set_test.bal
+- Go: n/a
+- Java: `runtime/Ballerina/experiments/ref/IvsCheck.java` (local only) printed the expected values
+- Ballerina: `runtime/Ballerina/tests/interval_set_test.bal`
+- Kind: added
+- Change: 43 checks (34, plus 9 added after review R-2to11-1 and R-2to11-10) of adding, merging, complementing, removing, printing (indexes, characters, token names) and the read-only error, each against the output of Java's `IntervalSet` for the same operations.
+- Reason: D23 to D28 replace Go's algorithms, so Go can't serve as the check
+- Behaviour impact: none (not part of the built package)
+
+### D31: Token.String becomes toString
+- Go: `runtime/Go/antlr/v4/token.go:39, 142` `Token.String`, `(*BaseToken).String`
+- Java: n/a
+- Ballerina: `runtime/Ballerina/token.bal` `Token.toString`, `BaseToken.toString`, `CommonToken.toString`
+- Kind: naming
+- Change: Renamed per Q7.
+- Reason: Q7, E12
+- Behaviour impact: none
+
+### D32: token text keeps Java's null
+- Go: `runtime/Go/antlr/v4/token.go:51, 107-120, 142-150, 211` `text string`, `GetText`, `String`, `clone`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/CommonToken.java` `text`, `getText`, `toString(Recognizer)`, `CommonToken(Token)`
+- Ballerina: `runtime/Ballerina/token.bal` `BaseToken.text`, `getText`, `toString`, `CommonToken.clone`
+- Kind: java-over-go
+- Change: `text` is `string?`, with `()` for Java's null and Go's unset `""`. `getText()` returns any set text, even `""`, and returns `""` (Go's API type) where Java returns null. `toString()` prints `<no text>` only when no text is set and there is no input stream, which is when Java's `getText()` is null, and `''` for an empty text. `clone()` copies the field rather than the computed text.
+- Reason: K41
+- Behaviour impact: a token whose text was set to `""` prints `''` and returns `""`, as in Java; Go printed `<no text>` and returned the input text. Checked in `tests/token_test.bal` (D33).
+
+### D33: tests/token_test.bal
+- Go: n/a
+- Java: `runtime/Ballerina/experiments/ref/TokCheck.java` (local only) printed the expected values
+- Ballerina: `runtime/Ballerina/tests/token_test.bal`
+- Kind: added
+- Change: 16 checks of `CommonToken.toString()` (input text, escapes, EOF, channel, no input, empty text, copies, a token source's line and column, and `CommonTokenFactory.create` with no text, `""`, a text and `copyText`) against Java's `CommonToken`, plus 2 checks of the stored text, using a small fake `CharStream` and `TokenSource` until `input_stream.go` and `lexer.go` are ported. The 7 factory and edge cases were added after review R-2to11-10.
+- Reason: D32 departs from Go, and the token format is what the lexer tests print
+- Behaviour impact: none (not part of the built package)
+
+### D34: TokenFactory.create takes a nullable text
+- Go: `runtime/Go/antlr/v4/common_token_factory.go:9, 36, 42` `Create(..., text string, ...)`, `if text != ""`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/CommonTokenFactory.java` `create(..., String text, ...)`, `if ( text!=null )`
+- Ballerina: `runtime/Ballerina/common_token_factory.bal` `TokenFactory.create`, `CommonTokenFactory.create`
+- Kind: java-over-go
+- Change: `text` is `string?` and the test is `text !is ()`, so a lexer that passes `""` as the text gets an empty token text, as in Java, and a lexer that passes `()` (Java's null) gets the input's text. The lexer side (passing `()` where Java passes null, e.g. `emitEOF`, `lexer.go:321`) comes with K23 when `lexer.go` is ported.
+- Reason: K41 and K23 (decided: follow Java); the factory is the step between them
+- Behaviour impact: none until the lexer passes `""` deliberately; then tokens keep their empty text as in Java
+
 ---
 
 ## 10. Disagreement log
@@ -474,3 +753,33 @@ Found during the third review's triage, 2026-11-30. These go through section 7 w
 Found in the review of `atn_type.bal` (PORTING_REVIEW_atn_type.md), 2026-12-01. Goes through section 7 when `atn_deserializer.go` is ported.
 
 - **K30** Grammar type out of range (`atn_deserializer.go:86-90`), verified: Go's `readATN` passes any `int` to `NewATN` as the grammar type. Java's `ATNType.values()[data[p++]]` (`ATNDeserializer.java:59`) throws `ArrayIndexOutOfBoundsException` for a value other than 0 or 1. Observable only with a corrupt or hand-made serialized ATN; the tool never generates one, and no descriptor is known to supply one. Recommendation: follow Java (fail on a value outside `ATNTypeLexer..ATNTypeParser`); decide the panic message when the file is ported. [status: open]
+
+Found while porting `atn_deserialization_options.go` (file 3), 2026-12-01, all verified. In Go, nothing outside the file calls the constructors or setters: `NewATNDeserializer(nil)` uses `&defaultATNDeserializationOptions` directly (`atn_deserializer.go:32`), and the only `NewATNDeserializationOptions(nil)` call is commented out (`parser.go:337`, Go's unported `getATNWithBypassAlts`). No descriptor or Go.stg template uses them, so all four are observable only through direct API use (or through `parser.go` if Java's `getATNWithBypassAlts` is ported there).
+
+- **K31** Options built from nothing (`atn_deserialization_options.go:55-62`): `NewATNDeserializationOptions(nil)` returns all fields `false`, so `verifyATN` is false. Java's `new ATNDeserializationOptions()` sets `verifyATN = true` (`ATNDeserializationOptions.java:24-27`), and Java's `Parser.getATNWithBypassAlts` relies on it (`Parser.java:454`). Options: (a) follow Java (set `verifyATN = true` when `other` is nil), (b) follow Go. Recommendation: (a). [status: decided 2026-12-01: follow Java]
+- **K32** Default options (`atn_deserialization_options.go:51-53`): `DefaultATNDeserializationOptions()` returns a fresh, mutable copy. Java's `getDefaultOptions()` returns the shared, read-only instance (`ATNDeserializationOptions.java:35-37`), so a setter on it throws. Options: (a) follow Java (return `defaultATNDeserializationOptions_` itself), (b) follow Go. Recommendation: (a). [status: decided 2026-12-01: follow Java]
+- **K33** Making options read-only (`atn_deserialization_options.go:21-26`): Go's `SetReadOnly(b)` panics whenever the object is already read-only, including `SetReadOnly(true)` on a read-only object, and can set `false` on a mutable one. Java has only `makeReadOnly()` (`ATNDeserializationOptions.java:43-45`), which never throws, and nothing can make the object mutable again. Options: (a) follow Java inside Go's signature: `setReadOnly(true)` always succeeds, `setReadOnly(false)` panics if the object is read-only (Java can't undo it either) and is a no-op otherwise; (b) follow Go. Recommendation: (a). [status: decided 2026-12-01: follow Java]
+- **K34** Read-only error (`atn_deserialization_options.go:23, 34, 45`): Go panics with `cannot mutate read only ATNDeserializationOptions`; Java throws `IllegalStateException("The object is read only.")` (`ATNDeserializationOptions.java:65-69`). Options: (a) follow Java's message, (b) keep Go's. Recommendation: (a), for consistency with the Q23 batch; the message is never printed by any test. [status: decided 2026-12-01: follow Java]
+
+Found while porting `configuration.go` (file 4), 2026-12-01. Goes through section 7 when `parser_atn_simulator.go` is ported.
+
+- **K35** Turning off the left-recursion loop-entry optimization, verified: Java reads the environment variable `TURN_OFF_LR_LOOP_ENTRY_BRANCH_OPT` once (`ParserATNSimulator.java:257`) and `canDropLoopEntryEdgeInLeftRecursiveRule` returns false when it is `true` (line 1667). Go has no environment check: the switch is `runtimeConfig.lRLoopEntryBranchOpt` (`configuration.go:16-18`, default on, matching Java's default), set only through `WithLRLoopEntryBranchOpt`. Observable only when the variable is set; the test infra doesn't set it. The optimization is meant to drop only redundant work, so results should match either way, but that is unverified. Options: (a) follow Java (also read the variable, through `os:getEnv`, when initializing `lRLoopEntryBranchOpt`), (b) follow Go. Recommendation: decide when `parser_atn_simulator.go` is ported; (a) changes `configuration.bal`'s initializer and adds an `os` import. [status: open]
+
+Found while porting `utils.go` (file 5), 2026-12-01, both verified. Neither can be reached through the runtime's own callers.
+
+- **K36** Smallest alt of an empty BitSet (`utils.go:133-141`): Go's `minValue()` returns `2147483647` for an empty set; Java's callers use `BitSet.nextSetBit(0)`, which returns -1 (e.g. `ParserATNSimulator.java:467, 502, 508, 586, 617`, `PredictionMode.java:504, 591, 597`). Every Go caller passes a non-empty set: after a `length() == 1` check (`parser_atn_simulator.go:265, 294-302`, `prediction_mode.go:453`), or a conflict set or unique-alt set that has at least one member (`parser_atn_simulator.go:383, 411`, `prediction_mode.go:528`, see K5). Options: (a) follow Java (return -1), (b) follow Go. Recommendation: (a), consistent with K5. [status: decided 2026-12-01: follow Java]
+- **K37** Popping an empty IntStack (`utils.go:38-46`): Go returns `(0, ErrEmptyStack)`; Java's `IntegerStack.pop()` throws `IndexOutOfBoundsException` (through `IntegerList.removeAt(-1)`, whose `get(-1)` checks the index, `IntegerList.java:90-93, 118-124`). Go's callers either check for an empty stack first and panic themselves (`lexer.go:269`, like Java's `EmptyStackException` at `Lexer.java:192`), or pop the precedence stack, which generated code keeps balanced (`parser.go`). Options: (a) follow Java (panic instead of returning the error, changing the signature to `int`), (b) keep Go's API (`int|error` with `ErrEmptyStack`), since IntStack is Go's own type and no caller can see the difference. Recommendation: (b), and close it as no observable difference. [status: closed 2026-12-01: no observable difference; Go's API kept]
+
+Found while porting `interval_set.go` (file 6), 2026-12-01, all verified. K19 already decides the algorithm items (follow Java); these are the differences it doesn't list.
+
+- **K38** Braces around a printed set (`interval_set.go:275-279, 297-301`): `toCharString` and `toIndexString` add `{...}` when there is more than one **interval**; Java's `toString(boolean)` adds them when there is more than one **element** (`this.size()>1`, `IntervalSet.java` `toString(boolean elemAreChar)`). A set holding one range prints `1..5` in Go and `{1..5}` in Java. `toTokenString` counts elements, like Java, so the expected-token messages in tests (`Go.test.stg:84`, `error_strategy.go:245, 281, 304`) are unaffected. Reached through `IntervalSet.String()`, i.e. debug output and direct API use. Options: (a) follow Java (count elements with `length()`), (b) follow Go. Recommendation: (a). [status: decided 2026-12-01: follow Java]
+- **K39** Read-only interval sets (`interval_set.go:45-59`): Go has the `readOnly` field and `atn.go:89` sets it on the cached `NextTokensNoContext` set, but no method checks it, so a mutation silently changes the cached set. Java's `add`, `remove` and `clear` throw `IllegalStateException("can't alter readonly IntervalSet")` (`IntervalSet.java` `add(int)`, `add(Interval)`, `remove(int)`, `clear`). No Go caller is known to mutate a read-only set (`atn.go:150-170` and `error_strategy.go:623` work on fresh copies), so the check should never fire. Options: (a) follow Java (panic with Java's message in `addInterval`, `removeOne` and `removeRange`, which covers `addOne`, `addRange`, `addSet` and `complement`'s result), (b) follow Go. Recommendation: (a). [status: decided 2026-12-01: follow Java]
+- **K40** `Interval` display and length (`interval_set.go:30-42`): Go's `Interval` is half-open `[Start, Stop)` inside `IntervalSet`, so `String()` prints `Start..Stop-1`, or just `Start` for one element, and `Length()` is `Stop-Start`. Java's `Interval` is closed `[a, b]`: `toString()` always prints `a..b`, and `length()` is `b-a+1`, or 0 when `b<a`. Go also builds closed intervals for source and text ranges (`parser_rule_context.go:315`, `common_token_stream.go:332`) and half-open ones elsewhere (`parser_atn_simulator.go:1629`), but no Go code prints an `Interval` or calls `Length()` outside `interval_set.go`. Options: (a) follow Java's text and length, which would break `IntervalSet`, since it relies on the half-open meaning; (b) keep Go's methods. Recommendation: (b), and close it as a difference in representation only. [status: closed 2026-12-01: representation only; Go's methods kept]
+
+Found while porting `token.go` (file 9), 2026-12-01, verified.
+
+- **K41** Token text: empty vs unset (`token.go:107-120, 142-150, 206-212`): Go uses `""` to mean "no text set", so `GetText()` ignores text explicitly set to `""` and reads the input instead; `String()` prints `<no text>` for any empty text; `clone()` copies the computed `GetText()`. Java's `CommonToken` uses null: `getText()` returns a set `""` as is, `toString()` prints `<no text>` only when `getText()` is null (no text set and no input stream) and `''` for empty text, and the copy constructor copies the `text` field itself (`CommonToken.java` `getText`, `toString(Recognizer)`, `CommonToken(Token)`). This is the token side of K23's `""`-vs-null item, and it includes the factory between them (`common_token_factory.go:9, 36, 42`, recorded as D34): unless the token keeps the distinction, a lexer that sets `""` as text (K23 decided: follow Java) still gets Go's result. No descriptor sets token text. Options: (a) follow Java: the field becomes `string?` with `()` for null; `getText()` returns a set text even if `""`, and returns `""` where Java returns null (the Go API returns `string`); `toString()` prints `<no text>` only when no text is set and there is no input stream; `clone()` copies the field; (b) follow Go. Recommendation: (a). [status: decided 2026-12-01: follow Java]
+
+Found by review R-2to11-7 of files 2 to 11, 2026-12-01, verified.
+
+- **K42** Complement of an inverted range (`interval_set.go:138-145`): for `start > stop`, Go's `complement(start, stop)` returns an empty `IntervalSet`. Java's `complement(int, int)` calls `complement(IntervalSet.of(min, max))` (`IntervalSet.java:185-187`), whose vocabulary is then empty, so it returns **null**. The only runtime caller (`ll1_analyzer.go:199`; Java `LL1Analyzer.java:196-197`) passes the result straight to `addSet`/`addAll`, which treats null and an empty set alike, so the difference is visible only through direct API use. Options: (a) follow Java (return `IntervalSet?` with `()`, changing Go's signature and every caller), (b) keep Go's empty set. Recommendation: (b), and close it as no observable difference, like K37. [status: closed 2026-12-01: no observable difference; Go's empty set kept]

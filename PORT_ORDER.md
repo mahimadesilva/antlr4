@@ -16,7 +16,7 @@ Written 2026-11-30. Each phase is done when its check passes. A phase can also s
 | 2b | Runtime, files 41 to 48 (about 4.6k lines) | All ported, `bal build` passes, `stubs.bal` is empty. | — |
 | 3b | Parser templates: parser class, rule functions (`<Rule>Context\|error` with `check`, Q3a), context classes, listeners and visitors | A generated parser for a sample grammar builds and parses. | Q2 for generated parsers and contexts, Q22 for field/method collisions |
 | 4b | Test infra, parser part: `Test.bal.stg` parser branch (tree-shape listener), remaining `Ballerina.test.stg` actions | **Milestone M2:** all 362 runtime tests pass, with no `Ignore` lines. | — (any skip needs your approval, Q15) |
-| 5 | Wrap-up: `README.md` from `antlrdoc.go`, `doc/ballerina-target.md` and an entry in `doc/targets.md`, a CI job in `.github/workflows/hosted.yml`, and Ballerina's `Ballerina.toml` added to the version-bump steps in `doc/releasing-antlr.md` | CI passes, and `git diff dev` touches no other target's code or templates. | — |
+| 5 | Wrap-up: `README.md` from `antlrdoc.go`, `doc/ballerina-target.md` and an entry in `doc/targets.md`, a CI job in `.github/workflows/hosted.yml`, and Ballerina's `Ballerina.toml` added to the version-bump steps in `doc/releasing-antlr.md`; `#` documentation comments for the public API only (agreed 2026-12-01): a separate documentation task, started from the Go comments, with a `# + param` and `# + return` line for every parameter and result (E35); internal functions keep Q9's `//` comments | CI passes, `bal build` of the runtime shows no documentation warnings, and `git diff dev` touches no other target's code or templates. | — |
 | 6 | Later: isolation (Q5), performance | Separate plan. | — |
 
 ## How the order was chosen
@@ -46,16 +46,16 @@ Phase 2a: files 1 to 40. Phase 2b: files 41 to 48.
 | # | Done | Go file | Lines | Needs stubs for |
 |---|------|---------|-------|-----------------|
 | 1 | [x] | atn_type.go | 11 | |
-| 2 | [ ] | int_stream.go | 16 | |
-| 3 | [ ] | atn_deserialization_options.go | 62 | |
-| 4 | [ ] | configuration.go | 214 | |
-| 5 | [ ] | utils.go | 381 | prediction_context.go: PredictionContext; tree.go: TerminalNode |
-| 6 | [ ] | interval_set.go | 330 | token.go: TokenEOF, TokenEpsilon, TokenInvalidType |
-| 7 | [ ] | char_stream.go | 12 | token.go: Token |
-| 8 | [ ] | token_source.go | 17 | common_token_factory.go: TokenFactory; token.go: Token |
-| 9 | [ ] | token.go | 213 | |
-| 10 | [ ] | token_stream.go | 21 | rule_context.go: RuleContext |
-| 11 | [ ] | common_token_factory.go | 56 | |
+| 2 | [x] | int_stream.go | 16 | |
+| 3 | [x] | atn_deserialization_options.go | 62 | |
+| 4 | [x] | configuration.go | 214 | |
+| 5 | [x] | utils.go | 381 | prediction_context.go: PredictionContext; tree.go: TerminalNode |
+| 6 | [x] | interval_set.go | 330 | token.go: TokenEOF, TokenEpsilon, TokenInvalidType |
+| 7 | [x] | char_stream.go | 12 | token.go: Token |
+| 8 | [x] | token_source.go | 17 | common_token_factory.go: TokenFactory; token.go: Token |
+| 9 | [x] | token.go | 213 | |
+| 10 | [x] | token_stream.go | 21 | rule_context.go: RuleContext |
+| 11 | [x] | common_token_factory.go | 56 | |
 | 12 | [ ] | input_stream.go | 157 | |
 | 13 | [ ] | file_stream.go | 67 | |
 | 14 | [ ] | tree.go | 304 | parser_rule_context.go: ParserRuleContext; recognizer.go: Recognizer; rule_context.go: RuleContext |
