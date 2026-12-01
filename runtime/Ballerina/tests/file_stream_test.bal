@@ -10,7 +10,10 @@ function fileStreamFrom(byte[] content) returns FileStream|error {
     string dir = check file:createTempDir();
     string path = check file:joinPath(dir, "input.txt");
     check io:fileWriteBytes(path, content);
-    return newFileStream(path);
+    // newFileStream reads the whole file, so the folder can go at once (review R-12to13-3).
+    FileStream|error fs = newFileStream(path);
+    check file:remove(dir, file:RECURSIVE);
+    return fs;
 }
 
 @test:Config {}
@@ -25,6 +28,10 @@ function fileStreamMatchesJava() returns error? {
     test:assertEquals((check fileStreamFrom([0x61, 0xE2, 0x82, 0x62])).toString(), "a\u{FFFD}b");
     test:assertEquals((check fileStreamFrom([0x61, 0xED, 0xA0, 0x80, 0x62])).toString(), "a\u{FFFD}b");
     test:assertEquals((check fileStreamFrom([0x61, 0xF0, 0x9F, 0x98])).toString(), "a\u{FFFD}");
+    // An empty file (Java: size 0, LA(1) -1).
+    FileStream empty = check fileStreamFrom([]);
+    test:assertEquals(empty.size(), 0);
+    test:assertEquals(empty.LA(1), -1);
     // A UTF-8 BOM is kept as U+FEFF, as in Java and Go.
     test:assertEquals((check fileStreamFrom([0xEF, 0xBB, 0xBF, 0x68])).LA(1), 0xFEFF);
 

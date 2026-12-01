@@ -29,6 +29,25 @@ function inputStreamMatchesJava() {
         test:assertEquals(e.message(), "cannot consume EOF");
     }
 
+    // Added after review R-12to13-3 (IsCheck.java prints the same).
+    cs.seek(1);
+    test:assertEquals(cs.index(), 1);
+    test:assertEquals(cs.LA(1), 0x1F600);
+    test:assertEquals(cs.LA(-100), -1);
+    string|error bad = trap cs.getTextFromInterval(newInterval(2, 0));
+    test:assertTrue(bad is error);
+
+    InputStream empty = newInputStream("");
+    test:assertEquals(empty.size(), 0);
+    test:assertEquals(empty.LA(1), -1);
+    test:assertEquals(empty.LA(-1), -1);
+    test:assertEquals(empty.LA(0), 0);
+    test:assertEquals(empty.getTextFromInterval(newInterval(0, -1)), "");
+    test:assertEquals(empty.getTextFromInterval(newInterval(0, 0)), "");
+    test:assertEquals(empty.toString(), "");
+    error? e2 = trap empty.consume();
+    test:assertTrue(e2 is error);
+
     // K26: the text between two tokens' character positions (Java: getText(Interval.of(
     // start.getStartIndex(), stop.getStopIndex()))).
     TokenSourceCharStreamPair src = new;

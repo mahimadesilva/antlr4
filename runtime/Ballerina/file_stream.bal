@@ -49,7 +49,7 @@ public function newFileStream(string fileName) returns FileStream|error {
 
     // Pre-build the buffer and read runes efficiently
     //
-    fs.base.data = data;
+    fs.base.data = data.toCodePointInts();
     fs.base.size_ = fs.base.data.length(); // Size in runes
 
     // All done.

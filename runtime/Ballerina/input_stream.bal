@@ -7,8 +7,9 @@ public class InputStream {
 
     string name = "";
     int index_ = 0;
-    // Go's []rune: a Ballerina string is indexed by code point (PORTING.md section 3.4).
-    string data = "";
+    // Go's []rune as code points (PORTING.md section 3.4). Not a string: getCodePoint is
+    // linear in the number of non-BMP characters before the index (E37).
+    int[] data = [];
     int size_ = 0;
 
     function reset() {
@@ -40,7 +41,7 @@ public class InputStream {
             return TokenEOF;
         }
 
-        return self.data.getCodePoint(pos);
+        return self.data[pos];
     }
 
     // LT returns the character at the given offset from the start of the input stream
@@ -87,7 +88,7 @@ public class InputStream {
             return "";
         }
 
-        return self.data.substring('start, stop + 1);
+        return stringFromRunes(self.data.slice('start, stop + 1));
     }
 
     // GetTextFromTokens returns the text from the input stream from the first character of the start token to the last
@@ -117,7 +118,7 @@ public class InputStream {
 
     // String returns the entire input stream as a string
     public function toString() returns string {
-        return self.data;
+        return stringFromRunes(self.data);
     }
 }
 
@@ -130,7 +131,7 @@ public function newInputStream(string data) returns InputStream {
     // K26: no name, so getSourceName() gives Java's "<unknown>"; Go set "<empty>".
     'is.name = "";
     'is.index_ = 0;
-    'is.data = data; // This is actually the most efficient way
+    'is.data = data.toCodePointInts(); // This is actually the most efficient way
     'is.size_ = 'is.data.length(); // number of runes, but we could also use len(data), which is efficient too
     return 'is;
 }
