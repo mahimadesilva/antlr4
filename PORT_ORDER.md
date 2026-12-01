@@ -56,8 +56,8 @@ Phase 2a: files 1 to 40. Phase 2b: files 41 to 48.
 | 9 | [x] | token.go | 213 | |
 | 10 | [x] | token_stream.go | 21 | rule_context.go: RuleContext |
 | 11 | [x] | common_token_factory.go | 56 | |
-| 12 | [ ] | input_stream.go | 157 | |
-| 13 | [ ] | file_stream.go | 67 | |
+| 12 | [x] | input_stream.go | 157 | |
+| 13 | [x] | file_stream.go | 67 | |
 | 14 | [ ] | tree.go | 304 | parser_rule_context.go: ParserRuleContext; recognizer.go: Recognizer; rule_context.go: RuleContext |
 | 15 | [ ] | rule_context.go | 40 | |
 | 16 | [ ] | parser_rule_context.go | 421 | atn.go: ATNInvalidAltNumber; errors.go: RecognitionException; recognizer.go: Recognizer; trees.go: TreesStringTree |

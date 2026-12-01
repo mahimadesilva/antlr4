@@ -710,6 +710,69 @@ Decided 2026-11-30 unless dated otherwise, accepting the recommendations as writ
 - Reason: K41 and K23 (decided: follow Java); the factory is the step between them
 - Behaviour impact: none until the lexer passes `""` deliberately; then tokens keep their empty text as in Java
 
+### D35: NewIoStream not ported
+- Go: `runtime/Go/antlr/v4/input_stream.go:19-45` `NewIoStream`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/CharStreams.java` `fromStream`, `fromReader`, `fromChannel`
+- Ballerina: none (a comment in `runtime/Ballerina/input_stream.bal` marks the place)
+- Kind: dropped
+- Change: The `io.Reader` constructor is left out; callers read their input as a string and use `newInputStream`.
+- Reason: Q21 (decided 2026-12-01)
+- Behaviour impact: none for generated code or tests, which never call it; the public function is absent
+
+### D36: InputStream renames
+- Go: `runtime/Go/antlr/v4/input_stream.go:14, 16, 155` fields `index`, `size`; `(*InputStream).String`
+- Java: n/a
+- Ballerina: `runtime/Ballerina/input_stream.bal` `index_`, `size_`, `toString`
+- Kind: naming
+- Change: Trailing underscore on the two fields, which clash with the `index()` and `size()` methods; `String` becomes `toString`. The local `is` in `newInputStream` is quoted (`'is`, a keyword).
+- Reason: Q7, E7 (collisions), E12
+- Behaviour impact: none
+
+### D37: getTextFromTokens uses character positions
+- Go: `runtime/Go/antlr/v4/input_stream.go:140` `NewInterval(start.GetTokenIndex(), stop.GetTokenIndex())`
+- Java: n/a (Java's `CharStream` has only `getText(Interval)`; the fix follows the method's own comment and K26)
+- Ballerina: `runtime/Ballerina/input_stream.bal` `InputStream.getTextFromTokens`
+- Kind: java-over-go
+- Change: The interval is `start.getStart()` to `stop.getStop()`, the first and last characters of the two tokens, instead of their token indexes.
+- Reason: K26
+- Behaviour impact: returns the text the comment promises; Go returned the characters at the tokens' index numbers. Checked in D39's test.
+
+### D38: source name of a string stream
+- Go: `runtime/Go/antlr/v4/input_stream.go:51, 150-152` `name: "<empty>"`, `GetSourceName`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/CodePointCharStream.java` and `ANTLRInputStream.java` `getSourceName` (name, or `IntStream.UNKNOWN_SOURCE_NAME` when null or empty)
+- Ballerina: `runtime/Ballerina/input_stream.bal` `InputStream.getSourceName`, `newInputStream`
+- Kind: java-over-go
+- Change: `getSourceName()` returns the name, or `"<unknown>"` when it is empty, instead of the fixed `"Obtained from string"`. `newInputStream` leaves the name empty (Java's null) instead of `"<empty>"`, so a string stream reports Java's `"<unknown>"`. `FileStream` sets its own name and overrides the method anyway (`file_stream.go:65`).
+- Reason: K26 (the constructor change is part of following Java's result; flagged 2026-12-01, as D34 was)
+- Behaviour impact: `getSourceName()` on a string stream gives `"<unknown>"`, as in Java
+
+### D39: tests/input_stream_test.bal
+- Go: n/a
+- Java: `runtime/Ballerina/experiments/ref/IsCheck.java` (local only) printed the expected values
+- Ballerina: `runtime/Ballerina/tests/input_stream_test.bal`
+- Kind: added
+- Change: 17 checks of `LA`, `consume`, `seek`, `getText`, `getSourceName`, `toString` and `getTextFromTokens` against Java's `CodePointCharStream`, on three code points of which the middle one (U+1F600) is outside the BMP, so code-point indexing is tested.
+- Reason: D37 and D38 depart from Go, and the stream's indexing decides every token position the lexer tests print
+- Behaviour impact: none (not part of the built package)
+
+### D40: newFileStream reads with io:fileReadString
+- Go: `runtime/Go/antlr/v4/file_stream.go:21-62` `NewFileStream` (`os.Open`, deferred `Close`, `Stat`, the `ReadRune` loop)
+- Java: `runtime/Java/src/org/antlr/v4/runtime/CharStreams.java` `fromFileName`
+- Ballerina: `runtime/Ballerina/file_stream.bal` `newFileStream`
+- Kind: java-over-go
+- Change: One `io:fileReadString(fileName)` call replaces opening, stat-ing, closing and the per-rune read loop; its `io:Error` is returned as Go returns `os.Open`'s and `Stat`'s errors. The result type is `FileStream|error` for Go's `(*FileStream, error)`. The rest (the struct literal, the name and filename fields, the size) follows Go.
+- Reason: K43, K44 (decided 2026-12-01: follow Java), E36
+- Behaviour impact: malformed UTF-8 gives one U+FFFD per malformed sequence and a failed read is an error, as in Java; Go gave one U+FFFD per byte and silently kept a partial text. The name stays the string the caller passed, as in Go; Java's `fromFileName` uses `Path.toString()`, which on Windows rewrites `/` as `\` (not logged as a K entry: platform-dependent, and no test prints source names). Checked in D41's test.
+
+### D41: tests/file_stream_test.bal
+- Go: n/a
+- Java: the expected code points are Java's `CharStreams.fromFileName` results from the Q21 review (PORTING_REVIEW_Q21.md), re-checked in E36
+- Ballerina: `runtime/Ballerina/tests/file_stream_test.bal`
+- Kind: added
+- Change: Writes small files to a temporary directory and checks a non-BMP character, three malformed sequences (K43), a BOM, the source name and a missing file (K44). It imports `ballerina/file`, so `Dependencies.toml` now lists `file`, `os` and `time` with `scope = "testOnly"`, besides `io`, which `file_stream.bal` needs.
+- Reason: D40 departs from Go
+- Behaviour impact: none (not part of the built package)
+
 ---
 
 ## 10. Disagreement log
