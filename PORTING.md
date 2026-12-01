@@ -348,6 +348,8 @@ Java is the semantic source of truth and Go is the structural template. When the
 3. Tell me, with the K numbers, and wait for my decision.
 4. Once I decide, update the status line. If the decision departs from the Go structure, also add a D entry that references the K entry.
 
+A difference in shape only is not a disagreement. Go's int constants standing in for a Java enum with the same values get no K entry. But wherever Go code uses such constants, check that Java's code doesn't use an enum-only operation (`name()`, `toString()`, `valueOf()`, `values()` with its bounds check, `ordinal()` order) whose result can be observed. If it does, that is a K entry in the file where the operation occurs (added 2026-12-01, from review R-atn_type 8c; first case: K30).
+
 ---
 
 ## 8. Open questions
@@ -468,3 +470,7 @@ Found during the third review's triage, 2026-11-30. These go through section 7 w
 
 - **K28** `TreesGetNodeText` without rule names (`trees.go:63-69`), verified: when `ruleNames` is nil and the payload is not a `Token`, Go returns `fmt.Sprint(t.GetPayload())`. For a rule context that is a struct dump, because Go's `RuleContext` has only `String(ruleNames, stop)` with arguments. Java returns `t.getPayload().toString()` (`tree/Trees.java:92-97`), and `RuleContext.toString()` is `toString(null, null)` (`RuleContext.java:205-207`), which prints the invoking-state list (`[...]`). Observable only when a tree is printed without a recognizer or rule names; no descriptor is known to do that (to be grepped). Recommendation: follow Java (call `toString((), ())`, with nil rule names as in Java, not an empty list). [status: open]
 - **K29** Lexer error display of one character (`lexer.go:391-403`), verified: Go's `getErrorDisplayForChar(c rune)` returns `string(c)`, which is correct for any code point. Java's `getErrorDisplay(int c)` starts from `String.valueOf((char)c)` (`Lexer.java:375-376`), which truncates a code point above U+FFFF to 16 bits. Java's `getErrorDisplay(String)` iterates UTF-16 chars, so whole strings come out right. In Go, nothing calls either function. In Java, `getErrorDisplay(String)` (called by `notifyListeners`) calls `getErrorDisplay(int)` once per UTF-16 char, so surrogate pairs come out right (its escaping is K23); a truncated result is possible only through the public `getCharErrorDisplay`, which no runtime code or test calls. Recommendation: decide when `lexer.go` is ported. A Ballerina string can't hold Java's truncated result if it is a lone surrogate, so following Java exactly may be impossible. [status: open]
+
+Found in the review of `atn_type.bal` (PORTING_REVIEW_atn_type.md), 2026-12-01. Goes through section 7 when `atn_deserializer.go` is ported.
+
+- **K30** Grammar type out of range (`atn_deserializer.go:86-90`), verified: Go's `readATN` passes any `int` to `NewATN` as the grammar type. Java's `ATNType.values()[data[p++]]` (`ATNDeserializer.java:59`) throws `ArrayIndexOutOfBoundsException` for a value other than 0 or 1. Observable only with a corrupt or hand-made serialized ATN; the tool never generates one, and no descriptor is known to supply one. Recommendation: follow Java (fail on a value outside `ATNTypeLexer..ATNTypeParser`); decide the panic message when the file is ported. [status: open]

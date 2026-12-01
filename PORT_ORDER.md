@@ -45,7 +45,7 @@ Phase 2a: files 1 to 40. Phase 2b: files 41 to 48.
 
 | # | Done | Go file | Lines | Needs stubs for |
 |---|------|---------|-------|-----------------|
-| 1 | [ ] | atn_type.go | 11 | |
+| 1 | [x] | atn_type.go | 11 | |
 | 2 | [ ] | int_stream.go | 16 | |
 | 3 | [ ] | atn_deserialization_options.go | 62 | |
 | 4 | [ ] | configuration.go | 214 | |
