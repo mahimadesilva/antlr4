@@ -91,3 +91,28 @@ function commonTokenStreamMatchesJava() {
     test:assertTrue(t is error);
     test:assertEquals(h1.getNumberOfOnChannelTokens(), 1);
 }
+
+// Review R-38to40-4: expected values from experiments/ref/CommonTokenStreamEdgeCheck.java
+// (Java's CommonTokenStream over the same lexer double).
+@test:Config {}
+function commonTokenStreamEdgeCasesMatchJava() {
+    CommonTokenStream s = tokenStream("ahbhhc", 0);
+    test:assertEquals(s.index(), -1);
+    // consume on a stream not yet initialized initializes it first
+    s.consume();
+    test:assertEquals([s.index(), (<Token>s.LT(1)).getText()], [2, "b"]);
+    s.fill();
+    test:assertEquals([s.size(), s.index()], [7, 2]);
+    // to the right of the last token and of EOF
+    test:assertEquals(tokenTexts(s.getHiddenTokensToRight(5, -1)), "null");
+    test:assertEquals(tokenTexts(s.getHiddenTokensToRight(6, -1)), "null");
+    test:assertEquals(tokenTexts(s.getHiddenTokensToRight(6, 1)), "null");
+
+    // K102 on channel 0: past the end of the buffer, Go's nextTokenOnChannel returns -1, so
+    // seek leaves the index at -1 and the next LT(1) initializes the stream again and returns
+    // the first token; Java's seek(10) gives index 2, and LT(1) is EOF
+    CommonTokenStream p = tokenStream("ab", 0);
+    p.seek(10);
+    test:assertEquals([p.index(), p.size()], [-1, 3]);
+    test:assertEquals([(<Token>p.LT(1)).getText(), p.index()], ["a", 0]);
+}
