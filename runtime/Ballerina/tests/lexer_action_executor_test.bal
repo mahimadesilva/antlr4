@@ -94,3 +94,34 @@ function lexerActionExecutorSeeksLikeJava() {
     fixed.execute(lexer, input, 1);
     test:assertEquals(seen, [5, 5]);
 }
+
+// Expected values from experiments/ref/LexerEdgeCheck.java (Java's LexerActionExecutor).
+@test:Config {}
+function lexerActionExecutorEdgeCasesMatchJava() {
+    var [lexer, _, input] = fakeLexer("abcdef");
+    int[] seen = [];
+    RecordingAction dependent = new (true, seen);
+
+    // two indexed actions: the input returns to the stop index after the last one
+    input.seek(5);
+    newLexerActionExecutor([newLexerIndexedCustomAction(1, dependent), newLexerIndexedCustomAction(3, dependent)]).execute(lexer, input, 1);
+    test:assertEquals(seen, [2, 4]);
+    test:assertEquals(input.index(), 5);
+
+    // the last indexed action lands on the stop index, so no final seek is needed
+    seen.removeAll();
+    newLexerActionExecutor([newLexerIndexedCustomAction(1, dependent), newLexerIndexedCustomAction(4, dependent)]).execute(lexer, input, 1);
+    test:assertEquals(seen, [2, 5]);
+    test:assertEquals(input.index(), 5);
+
+    // fixOffsetBeforeMatch on a partly indexed executor keeps the earlier offset
+    LexerCustomAction c1 = newLexerCustomAction(1, 0);
+    LexerCustomAction c2 = newLexerCustomAction(2, 1);
+    LexerActionExecutor part = lexerActionExecutorappend(newLexerActionExecutor([c1]).fixOffsetBeforeMatch(2), c2);
+    LexerActionExecutor full = part.fixOffsetBeforeMatch(5);
+    test:assertEquals(full.hash(), 709486968);
+    test:assertEquals((<LexerIndexedCustomAction>full.lexerActions[0]).offset, 2);
+    test:assertEquals((<LexerIndexedCustomAction>full.lexerActions[1]).offset, 5);
+    test:assertTrue(part.lexerActions[1] === c2);
+    test:assertEquals(part.hash(), -1561007905);
+}

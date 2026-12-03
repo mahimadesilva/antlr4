@@ -2,7 +2,8 @@ import ballerina/test;
 
 // A lexer simulator double: each match consumes one character and returns its code point
 // as the token type. A space skips, '+' asks for more, 'e' sets an empty text override,
-// and '#' or a tab fails with a LexerNoViableAltException (returned, Q3b).
+// and '#' or a tab fails with a LexerNoViableAltException (returned, Q3b); with failAtEOF,
+// so does a match at EOF.
 class FakeLexerSim {
     *ILexerATNSimulator;
 
@@ -12,6 +13,7 @@ class FakeLexerSim {
     int consumed = 0;
     int resets = 0;
     string[] modes = [];
+    boolean failAtEOF = false;
 
     function reset() {
         self.resets += 1;
@@ -30,6 +32,9 @@ class FakeLexerSim {
         BaseLexer lexer = <BaseLexer>self.lexer;
         int c = input.LA(1);
         if c == TokenEOF {
+            if self.failAtEOF {
+                return newLexerNoViableAltException(lexer, input, input.index(), ());
+            }
             return TokenEOF;
         }
         if c == 35 || c == 9 { // '#', '\t'
@@ -163,4 +168,35 @@ function lexerDisplaysAndSourceMatchJava() {
     BaseLexer noInput = newBaseLexer(());
     Token|error t = trap noInput.nextToken();
     test:assertEquals((<error>t).message(), "NextToken requires a non-nil input stream.");
+}
+
+// Expected values from experiments/ref/LexerEdgeCheck.java (Java's Lexer over the same fake).
+@test:Config {}
+function lexerEdgeCasesMatchJava() {
+    // an error at EOF inside a more sequence: reported, nothing consumed, then EOF
+    var [l1, sim1, _] = fakeLexer("+");
+    sim1.failAtEOF = true;
+    l1.removeErrorListeners();
+    string[] log = [];
+    l1.addErrorListener(new RecordingListener("l", log));
+    test:assertEquals(l1.nextToken().toString(), "[@-1,1:0='<EOF>',<-1>,1:1]");
+    test:assertEquals(log, ["l.syntaxError(null,1,0,token recognition error at: '+',e)"]);
+    test:assertTrue(l1.hitEOF);
+    test:assertEquals(sim1.consumed, 0);
+
+    // more followed by skip starts the token again after the skipped text
+    var [l2, _, _] = fakeLexer("+ a");
+    test:assertEquals(l2.nextToken().toString(), "[@-1,2:2='a',<97>,1:2]");
+
+    // getAllTokens recovers from an error on the first token
+    var [l3, _, _] = fakeLexer("#a");
+    l3.removeErrorListeners();
+    test:assertEquals(l3.getAllTokens().map(t => t.getText()), ["a"]);
+
+    // emitEOF right after setInputStream uses the new input
+    var [l4, _, _] = fakeLexer("xy");
+    l4.setInputStream(newInputStream("z"));
+    Token eof = l4.emitEOF();
+    test:assertEquals(eof.toString(), "[@-1,0:-1='',<-1>,1:0]");
+    test:assertEquals(eof.getText(), "");
 }
