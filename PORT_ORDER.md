@@ -61,7 +61,7 @@ Phase 2a: files 1 to 40. Phase 2b: files 41 to 48.
 | 14 | [x] | tree.go | 304 | parser_rule_context.go: ParserRuleContext; recognizer.go: Recognizer; rule_context.go: RuleContext. Still stubbed: Recognizer |
 | 15 | [x] | rule_context.go | 40 | |
 | 16 | [x] | parser_rule_context.go | 421 | atn.go: ATNInvalidAltNumber; errors.go: RecognitionException; recognizer.go: Recognizer; trees.go: TreesStringTree. Still stubbed: RecognitionException (empty), Recognizer, treesStringTree |
-| 17 | [x] | jcollect.go | 684 | comparators.go: ObjEqComparator, pContextEqInst; prediction_context.go: PredictionContext. Still stubbed: PredictionContext (cachedHash, id, hash, equals), ObjEqComparator, pContextEqInst |
+| 17 | [x] | jcollect.go | 684 | comparators.go: ObjEqComparator, pContextEqInst; prediction_context.go: PredictionContext. Nothing left stubbed (files 22 and 25) |
 | 18 | [x] | atn_state.go | 461 | atn.go: ATN; transition.go: Transition. Nothing left stubbed. Tested with file 19 (D75) |
 | 19 | [x] | transition.go | 439 | semantic_context.go: NewPrecedencePredicate, NewPredicate, PrecedencePredicate, Predicate. Nothing left stubbed |
 | 20 | [x] | atn.go | 177 | lexer_action.go: LexerAction; ll1_analyzer.go: NewLL1Analyzer. Still stubbed: LexerAction (empty). `nextTokens` with the real analyzer tested with file 28 (D120; the rest in D89) |
@@ -74,9 +74,9 @@ Phase 2a: files 1 to 40. Phase 2b: files 41 to 48.
 | 27 | [x] | atn_simulator.go | 41 | dfa.go: DFA; dfa_state.go: NewDFAState. Ported with file 29 (`ATNSimulatorError` is a module variable built with `NewDFAState`, so a panicking stub would stop module initialization). Nothing left stubbed |
 | 28 | [x] | ll1_analyzer.go | 219 | Nothing stubbed. Tested in D120 |
 | 29 | [x] | dfa_state.go | 170 | lexer_action_executor.go: LexerActionExecutor. Ported with file 27, before file 28. Still stubbed: LexerActionExecutor. No `*Collectable` (D112) |
-| 30 | [x] | dfa.go | 175 | dfa_serializer.go: NewDFASerializer, NewLexerDFASerializer. Still stubbed: DFASerializer, LexerDFASerializer, newDFASerializer, newLexerDFASerializer. Tested in D124; the text of a DFA with states comes with file 31 |
-| 31 | [ ] | dfa_serializer.go | 158 | Watch: `fmt.Sprint(s.predicates)` (`dfa_serializer.go:98`) prints Go's space-separated list where Java's `Arrays.toString` uses `, `; this reaches `<DumpDFA()>` output; expect a K entry (K70 decided the same for `DFAState.toString`) |
-| 32 | [ ] | error_listener.go | 100 | errors.go: RecognitionException; parser.go: Parser; recognizer.go: Recognizer. Watch: E40 (`ErrorListener.reportAmbiguity` and friends take `*DFA` and `*ATNConfigSet`, review R-14to21-3) |
+| 30 | [x] | dfa.go | 175 | dfa_serializer.go: NewDFASerializer, NewLexerDFASerializer. Nothing left stubbed: `dfa_serializer.bal` (file 31) went into the same commit. Tested in D124; the text of a DFA with states comes with file 31 |
+| 31 | [ ] | dfa_serializer.go | 158 | Watch: `fmt.Sprint(s.predicates)` (`dfa_serializer.go:98`) prints Go's space-separated list where Java's `Arrays.toString` uses `, `; this reaches `<DumpDFA()>` output; expect a K entry (K70 decided the same for `DFAState.toString`). `dfa_serializer.bal` was committed with files 22 to 30 (`771a36daa`), before its review; tick it after the review |
+| 32 | [ ] | error_listener.go | 100 | errors.go: RecognitionException; parser.go: Parser; recognizer.go: Recognizer. Watch: E40 (`ErrorListener.reportAmbiguity` and friends take `*DFA` and `*ATNConfigSet`, review R-14to21-3); keep the listener classes in Go-named files and keep `tests/e40_probe_test.bal` passing (E46, D125) |
 | 33 | [ ] | errors.go | 259 | lexer.go: Lexer; parser.go: Parser; recognizer.go: Recognizer |
 | 34 | [ ] | recognizer.go | 241 | |
 | 35 | [ ] | lexer.go | 426 | lexer_atn_simulator.go: ILexerATNSimulator |

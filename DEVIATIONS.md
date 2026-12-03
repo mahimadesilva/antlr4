@@ -860,7 +860,7 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Behaviour impact: full-context merges keep `$`: `merge($, x)` gives `[x, $]` and `merge($, [x, y])` gives `[x, y, $]`, as in Java, where Go dropped `$`. This can change LL prediction near the end of the start rule (`FullContextParsing/*` and parser tests that fall back to LL). Checked in D97's test.
 
 ### D96: only the EMPTY instance is the empty context
-- Go: `runtime/Go/antlr/v4/prediction_context.go:121-123` `Equals`; `runtime/Go/antlr/v4/prediction_context_cache.go:27-29` `add`
+- Go: `runtime/Go/antlr/v4/prediction_context.go:121-123` `Equals`; `runtime/Go/antlr/v4/prediction_context_cache.go:26-28` `add`
 - Java: `runtime/Java/src/org/antlr/v4/runtime/atn/EmptyPredictionContext.java` `equals`; `PredictionContextCache.java` `add`
 - Ballerina: `runtime/Ballerina/prediction_context.bal` `PredictionContext.'equals`; `runtime/Ballerina/prediction_context_cache.bal` `PredictionContextCache.add`
 - Kind: java-over-go
@@ -883,7 +883,7 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Ballerina: `runtime/Ballerina/atn_config.bal` `ATNConfig`
 - Kind: language
 - Change: The class has no `*Collectable`; its `hash` and `'equals` make it a `Collectable` by its members. `ATNConfigSet` (file 26), which `ErrorListener`'s methods name, holds `ATNConfig` fields.
-- Reason: E40 (section 3.5 rules), section 3.2 exception approved 2026-12-03
+- Reason: E40 (section 3.5 rules), section 3.2 exception approved 2026-12-03; it holds only because the classes that include such object types are in files that sort after `dfa_state.bal` (E46, guarded by D125)
 - Behaviour impact: none; a missing method would no longer be a compile error at the class, only where an `ATNConfig` is used as a `Collectable`
 
 ### D99: ATNConfig.String becomes toString
@@ -955,7 +955,7 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Ballerina: `runtime/Ballerina/atn_config_set.bal` `ATNConfigSet`
 - Kind: language
 - Change: No `*Collectable`; `hash` and `'equals` make the class a `Collectable` by its members, since `ErrorListener`'s methods name it.
-- Reason: E40, section 3.2 exception (approved 2026-12-03, D98)
+- Reason: E40, section 3.2 exception (approved 2026-12-03, D98; file order, E46, D125)
 - Behaviour impact: none
 
 ### D107: ATNConfigSet.String becomes toString
@@ -1004,16 +1004,16 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Behaviour impact: none (not part of the built package)
 
 ### D112: DFAState includes no object type; its configs are never nil
-- Go: `runtime/Go/antlr/v4/dfa_state.go:46-91, 96-104` `DFAState`, `NewDFAState`, `GetAltSet`
+- Go: `runtime/Go/antlr/v4/dfa_state.go:47-91, 97-101` `DFAState`, `NewDFAState`, `GetAltSet`
 - Java: n/a
 - Ballerina: `runtime/Ballerina/dfa_state.bal` `DFAState`
 - Kind: language
 - Change: No `*Collectable`, since `DFA`, which `IATNSimulator`'s methods name, holds `DFAState` fields; `hash` and `'equals` make it a `Collectable` by its members. `configs`, a pointer that `NewDFAState` always sets, is a non-optional `ATNConfigSet` initialised with `new` (as `JPCMap.store`, D60), so `GetAltSet`'s `d.configs != nil` test is dropped with a comment. `edges` stays `DFAState?[]?`, since Go tests it for nil; `setIthEdge` writes through a local, and an index past the end lengthens the array (E16) where Go panics, as in D88; Go's callers only write within the length they made.
-- Reason: E40, section 3.2 exception (D98); section 3.5 (nil)
+- Reason: E40, section 3.2 exception (D98; file order, E46, D125); section 3.5 (nil)
 - Behaviour impact: none
 
 ### D113: DFAState.String and PredPrediction.String become toString
-- Go: `runtime/Go/antlr/v4/dfa_state.go:22, 136` `(*PredPrediction).String`, `(*DFAState).String`
+- Go: `runtime/Go/antlr/v4/dfa_state.go:21, 134` `(*PredPrediction).String`, `(*DFAState).String`
 - Java: n/a
 - Ballerina: `runtime/Ballerina/dfa_state.bal` `PredPrediction.toString`, `DFAState.toString`
 - Kind: naming
@@ -1022,7 +1022,7 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Behaviour impact: none
 
 ### D114: a DFA state's predicates print as Java's list
-- Go: `runtime/Go/antlr/v4/dfa_state.go:139-141` `"=>" + fmt.Sprint(d.predicates)`
+- Go: `runtime/Go/antlr/v4/dfa_state.go:137-138` `"=>" + fmt.Sprint(d.predicates)`
 - Java: `runtime/Java/src/org/antlr/v4/runtime/dfa/DFAState.java` `toString` (`Arrays.toString(predicates)`)
 - Ballerina: `runtime/Ballerina/dfa_state.bal` `DFAState.toString`
 - Kind: java-over-go
@@ -1064,10 +1064,10 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Kind: java-over-go
 - Change: `look3` descends with the context `look1` built; Go's second `SingletonBasePredictionContextCreate(ctx, t1.followState...)` is kept as a comment (`// K72`).
 - Reason: K72 (decided 2026-12-03)
-- Behaviour impact: the analysis returns to a rule call's follow state once, as in Java; Go returned twice, which repeated work and could follow rule transitions the first visit skipped. No difference in the resulting sets is known. Checked in D120's test.
+- Behaviour impact: none through the runtime. With no stop state, the only way the runtime calls the analyzer, Go's double push gives the same sets for every descriptor grammar (K72); it only repeats work. With a stop state after a rule call, the set is Java's where Go's was wrong, and on a nullable left-recursive ATN, which the tool rejects, the analysis ends where Go's recursed without end. Checked in D120's test (`look(st[2], st[3], ...)`).
 
 ### D119: LL1Analyzer's deferred calls and its state parameters
-- Go: `runtime/Go/antlr/v4/ll1_analyzer.go:158-163, 211-213` (two `defer func() {...}()`); `look1`, `look2` parameters `s ATNState`
+- Go: `runtime/Go/antlr/v4/ll1_analyzer.go:158-162, 212-214` (two `defer func() {...}()`); `look1`, `look2` parameters `s ATNState`
 - Java: `LL1Analyzer.java` `_LOOK` (`try`/`finally`)
 - Ballerina: `runtime/Ballerina/ll1_analyzer.bal` `LL1Analyzer.look1`, `look2`, `look3`, `getDecisionLookahead`
 - Kind: language
@@ -1080,12 +1080,12 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Java: `runtime/Ballerina/experiments/ref/Ll1Check.java` (local only) printed the expected values
 - Ballerina: `runtime/Ballerina/tests/ll1_analyzer_test.bal`
 - Kind: added
-- Change: On a hand-built ATN of three rules (an optional token, a call to a nullable rule whose stop state leads back to the follow state, a recursive rule, a wildcard, a not-set and a predicate), checks of `look` without a context, with a stop state, with a context and with the root context, of `getDecisionLookahead` (including a predicate target and `()`), and of `ATN.nextTokens` and `getExpectedTokens` with the real analyzer (deferred from D89), against Java's `LL1Analyzer` and `ATN`.
+- Change: On a hand-built ATN of three rules (an optional token, a call to a nullable rule whose stop state leads back to the follow state, a recursive rule, a wildcard, a not-set and a predicate), checks of `look` without a context, with a stop state, with a context and with the root context, of `getDecisionLookahead` (including an alternative that reaches the predicate, one with no lookahead, and `()`), and of `ATN.nextTokens` and `getExpectedTokens` with the real analyzer (deferred from D89), against Java's `LL1Analyzer` and `ATN`. The stop state after a rule call, where Go's double push gives another set (K72), and the decision whose alternative reaches the predicate (state 17, the only check that reaches `LL1AnalyzerHitPred`) were added after the review of files 22 to 30; before that the test also passed with Go's double push.
 - Reason: D118 departs from Go, and the analyzer gives the expected-token sets that error messages print
 - Behaviour impact: none (not part of the built package)
 
 ### D121: DFA.String(literalNames, symbolicNames) becomes toString; typed results
-- Go: `runtime/Go/antlr/v4/dfa.go:161, 120-157` `(*DFA).String`, `Len`, `Get`, `Put`, `sortedStates`
+- Go: `runtime/Go/antlr/v4/dfa.go:161, 118-159` `(*DFA).String`, `Len`, `Get`, `Put`, `sortedStates`
 - Java: n/a
 - Ballerina: `runtime/Ballerina/dfa.bal` `DFA.toString`, `len`, `get`, `put`, `sortedStates`
 - Kind: naming
@@ -1094,7 +1094,7 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Behaviour impact: none
 
 ### D122: precedence start-state messages
-- Go: `runtime/Go/antlr/v4/dfa.go:58, 75`
+- Go: `runtime/Go/antlr/v4/dfa.go:53, 68`
 - Java: `runtime/Java/src/org/antlr/v4/runtime/dfa/DFA.java` `getPrecedenceStartState`, `setPrecedenceStartState`
 - Ballerina: `runtime/Ballerina/dfa.bal` `getPrecedenceStartState`, `setPrecedenceStartState`
 - Kind: java-over-go
@@ -1103,13 +1103,13 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Behaviour impact: none through the runtime (K74). Checked in D124's test.
 
 ### D123: setPrecedenceStartState locks and grows the edges by copying
-- Go: `runtime/Go/antlr/v4/dfa.go:82-91` `(*DFA).setPrecedenceStartState`
+- Go: `runtime/Go/antlr/v4/dfa.go:78-86` `(*DFA).setPrecedenceStartState`
 - Java: `runtime/Java/src/org/antlr/v4/runtime/dfa/DFA.java` `setPrecedenceStartState` (`synchronized (s0)`, `Arrays.copyOf`)
 - Ballerina: `runtime/Ballerina/dfa.bal` `DFA.setPrecedenceStartState`
 - Kind: java-over-go
 - Change: The growth and the write sit inside a `lock { }` statement (`// K75`; one lock for all DFAs, where Java locks each `s0`). Go's `append(s0.getEdges(), make([]*DFAState, n)...)` becomes a copy of the edges (nil counts as empty) lengthened with `setLength` on the fresh copy, which fills with `()` (E26 does not apply to a fresh array), as Java's `Arrays.copyOf` does.
 - Reason: K75 (decided 2026-12-03), section 3.5 (splices are recorded), section 3.6
-- Behaviour impact: none in the single-threaded test driver; parsers sharing a DFA are safe, as in Java. Checked in D124's test.
+- Behaviour impact: none in the single-threaded test driver; concurrent calls of `setPrecedenceStartState` are safe, as in Java. Java's other `synchronized` blocks on a DFA state (`ParserATNSimulator.addDFAEdge`, file 48) won't exclude this one once ported, unless they share a module variable (E47). Checked in D124's test.
 
 ### D124: tests/dfa_test.bal
 - Go: n/a
@@ -1118,4 +1118,13 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Kind: added
 - Change: Checks of a precedence DFA's start state and its per-precedence start states (growing, negative precedence, missing entries), a plain DFA's panics (K74) and empty text, `len`, `get`, `put` and `sortedStates`, against Java's `DFA`, plus Go's `setPrecedenceDfa` (K73). The text of a DFA with states comes with `dfa_serializer.go` (file 31).
 - Reason: D122 and D123 depart from Go
+- Behaviour impact: none (not part of the built package)
+
+### D125: tests/e40_probe_test.bal
+- Go: n/a
+- Java: n/a
+- Ballerina: `runtime/Ballerina/tests/e40_probe_test.bal`
+- Kind: added
+- Change: Assigns a `PredictionContext`, an `ATNConfig`, an `ATNConfigSet` and a `DFAState` to `Collectable`, a rule start and a rule stop state to `ATNState`, and a terminal and an error node to `TerminalNode` and `ErrorNode`, and tests each with `is`. If a file added later breaks their subtyping through E40, the test file fails to compile with errors at these assignments, rather than somewhere unrelated (checked with file 32's `ErrorListener` shape in `a_error_listener.bal`).
+- Reason: E40, E46 (the section 3.2 exception depends on file order); review of files 22 to 30
 - Behaviour impact: none (not part of the built package)
