@@ -8,7 +8,12 @@ package org.antlr.v4.codegen.target;
 
 import org.antlr.v4.codegen.CodeGenerator;
 import org.antlr.v4.codegen.Target;
+import org.antlr.v4.codegen.model.Action;
+import org.antlr.v4.codegen.model.Lexer;
 import org.antlr.v4.codegen.model.SerializedATN;
+import org.antlr.v4.codegen.model.chunk.ActionChunk;
+import org.antlr.v4.codegen.model.chunk.ActionTemplate;
+import org.antlr.v4.codegen.model.chunk.ActionText;
 import org.antlr.v4.misc.CharSupport;
 import org.stringtemplate.v4.AttributeRenderer;
 import org.stringtemplate.v4.Interpreter;
@@ -26,6 +31,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class BallerinaTarget extends Target {
 	/** The words that the Ballerina 2201.14.2 compiler rejects as a local variable, a field
@@ -252,8 +259,48 @@ public class BallerinaTarget extends Target {
 			result.registerRenderer(String.class, new BallerinaStringRenderer());
 			result.registerRenderer(Long.class, new BallerinaLongRenderer());
 			result.registerModelAdaptor(SerializedATN.class, new SerializedATNAdaptor(getSerializedATNSegmentLimit()));
+			result.registerModelAdaptor(Lexer.class, new LexerAdaptor());
 		}
 		return result;
+	}
+
+	/** Adds the property {@code memberMethods} to a {@link Lexer}: a map whose keys are the
+	 *  names of methods declared in the grammar's {@code @members} block ({@code function <name>(},
+	 *  with or without {@code public}), so {@code lexerDelegations} can omit any delegated
+	 *  method that {@code @members} overrides.
+	 */
+	protected static class LexerAdaptor extends ObjectModelAdaptor<Lexer> {
+		private static final Pattern LINE_COMMENT = Pattern.compile("//[^\\r\\n]*");
+		private static final Pattern METHOD_DECL = Pattern.compile("\\bfunction\\s+([A-Za-z_'][A-Za-z0-9_]*)\\s*\\(");
+
+		@Override
+		public synchronized Object getProperty(Interpreter interp, ST self, Lexer model, Object property, String propertyName)
+			throws STNoSuchPropertyException
+		{
+			if ("memberMethods".equals(propertyName)) {
+				Map<String, Boolean> methods = new HashMap<>();
+				Action members = (model.file != null && model.file.namedActions != null)
+					? model.file.namedActions.get("members") : null;
+				if (members != null && members.chunks != null) {
+					StringBuilder text = new StringBuilder();
+					for (ActionChunk chunk : members.chunks) {
+						if (chunk instanceof ActionText) {
+							text.append(((ActionText)chunk).text);
+						}
+						else if (chunk instanceof ActionTemplate && ((ActionTemplate)chunk).st != null) {
+							text.append(((ActionTemplate)chunk).st.render());
+						}
+					}
+					String cleaned = LINE_COMMENT.matcher(text).replaceAll("");
+					Matcher m = METHOD_DECL.matcher(cleaned);
+					while (m.find()) {
+						methods.put(m.group(1), Boolean.TRUE);
+					}
+				}
+				return methods;
+			}
+			return super.getProperty(interp, self, model, property, propertyName);
+		}
 	}
 
 	/** Adds the property {@code segments} to a {@link SerializedATN}: its ints split into

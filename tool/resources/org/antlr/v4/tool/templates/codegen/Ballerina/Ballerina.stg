@@ -354,10 +354,12 @@ recRuleReplaceContext(ctxName) ::= "<notPorted(\"recRuleReplaceContext\")>"
 
 recRuleSetPrevCtx() ::= "<notPorted(\"recRuleSetPrevCtx\")>"
 
-// Go's package clause and its fmt, sync and unicode imports, kept from being unused by
+// Go's package clause and its sync and unicode imports, kept from being unused by
 // `var _ = ...`, have no counterpart: a Ballerina module is its folder, and an unused
-// import is an error (E21). The grammar's @header comes right after the imports, so it
-// may hold more imports (Ballerina wants them before any other declaration).
+// import is an error (E21). ballerina/io is always imported (as Go.stg always imports fmt),
+// kept used by the private type alias <lexer.name>IoUsed. The grammar's @header comes right
+// after the imports, so it may hold more imports (Ballerina wants them before any other
+// declaration).
 LexerFile(lexerFile, lexer, namedActions) ::= <<
 <fileHeader(lexerFile.grammarFileName, lexerFile.ANTLRVersion)>
 
@@ -366,11 +368,14 @@ LexerFile(lexerFile, lexer, namedActions) ::= <<
 <namedActions.includes>
 <endif>
 import antlr/antlr4 as antlr;
+import ballerina/io;
 <if(namedActions.header)>
 
 <namedActions.header>
 <endif>
 <if(lexer)>
+
+type <lexer.name>IoUsed io:Printable;
 
 <lexer>
 <endif>
@@ -378,43 +383,100 @@ import antlr/antlr4 as antlr;
 >>
 
 // The Lexer methods that the generated lexer doesn't override, delegated to the
-// embedded BaseLexer (Q2, option (a)).
-lexerDelegations(actionFuncs, sempredFuncs) ::= <<
+// embedded BaseLexer (Q2, option (a)). Any method declared in @members is omitted
+// so grammar members can override delegated methods (e.g. nextToken, emit).
+lexerDelegations(lexer, actionFuncs, sempredFuncs) ::= <<
 // The members of antlr:Lexer that this lexer doesn't override, delegated to the embedded BaseLexer.
+<if(!lexer.memberMethods.nextToken)>
 public function nextToken() returns antlr:Token => self.base.nextToken();
+<endif>
+<if(!lexer.memberMethods.skip)>
 public function skip() => self.base.skip();
+<endif>
+<if(!lexer.memberMethods.more)>
 public function more() => self.base.more();
+<endif>
+<if(!lexer.memberMethods.getLine)>
 public function getLine() returns int => self.base.getLine();
+<endif>
+<if(!lexer.memberMethods.getCharPositionInLine)>
 public function getCharPositionInLine() returns int => self.base.getCharPositionInLine();
+<endif>
+<if(!lexer.memberMethods.getInputStream)>
 public function getInputStream() returns antlr:CharStream? => self.base.getInputStream();
+<endif>
+<if(!lexer.memberMethods.getSourceName)>
 public function getSourceName() returns string => self.base.getSourceName();
+<endif>
+<if(!lexer.memberMethods.setTokenFactory)>
 public function setTokenFactory(antlr:TokenFactory factory) => self.base.setTokenFactory(factory);
+<endif>
+<if(!lexer.memberMethods.getTokenFactory)>
 public function getTokenFactory() returns antlr:TokenFactory => self.base.getTokenFactory();
+<endif>
+<if(!lexer.memberMethods.getLiteralNames)>
 public function getLiteralNames() returns string[]? => self.base.getLiteralNames();
+<endif>
+<if(!lexer.memberMethods.getSymbolicNames)>
 public function getSymbolicNames() returns string[]? => self.base.getSymbolicNames();
+<endif>
+<if(!lexer.memberMethods.getRuleNames)>
 public function getRuleNames() returns string[]? => self.base.getRuleNames();
-<if(!sempredFuncs)>
+<endif>
+<if(!sempredFuncs && !lexer.memberMethods.sempred)>
 public function sempred(antlr:RuleContext? localctx, int ruleIndex, int predIndex) returns boolean => self.base.sempred(localctx, ruleIndex, predIndex);
 <endif>
+<if(!lexer.memberMethods.precpred)>
 public function precpred(antlr:RuleContext? localctx, int precedence) returns boolean => self.base.precpred(localctx, precedence);
+<endif>
+<if(!lexer.memberMethods.getState)>
 public function getState() returns int => self.base.getState();
+<endif>
+<if(!lexer.memberMethods.setState)>
 public function setState(int v) => self.base.setState(v);
-<if(!actionFuncs)>
+<endif>
+<if(!actionFuncs && !lexer.memberMethods.action)>
 public function action(antlr:RuleContext? localctx, int ruleIndex, int actionIndex) => self.base.action(localctx, ruleIndex, actionIndex);
 <endif>
+<if(!lexer.memberMethods.addErrorListener)>
 public function addErrorListener(antlr:ErrorListener 'listener) => self.base.addErrorListener('listener);
+<endif>
+<if(!lexer.memberMethods.removeErrorListeners)>
 public function removeErrorListeners() => self.base.removeErrorListeners();
+<endif>
+<if(!lexer.memberMethods.getATN)>
 public function getATN() returns antlr:ATN? => self.base.getATN();
+<endif>
+<if(!lexer.memberMethods.getErrorListenerDispatch)>
 public function getErrorListenerDispatch() returns antlr:ErrorListener => self.base.getErrorListenerDispatch();
+<endif>
+<if(!lexer.memberMethods.hasError)>
 public function hasError() returns boolean => self.base.hasError();
+<endif>
+<if(!lexer.memberMethods.getError)>
 public function getError() returns antlr:RecognitionException? => self.base.getError();
+<endif>
+<if(!lexer.memberMethods.setError)>
 public function setError(antlr:RecognitionException? err) => self.base.setError(err);
+<endif>
+<if(!lexer.memberMethods.emit)>
 public function emit() returns antlr:Token => self.base.emit();
+<endif>
+<if(!lexer.memberMethods.setChannel)>
 public function setChannel(int v) => self.base.setChannel(v);
+<endif>
+<if(!lexer.memberMethods.pushMode)>
 public function pushMode(int m) => self.base.pushMode(m);
+<endif>
+<if(!lexer.memberMethods.popMode)>
 public function popMode() returns int => self.base.popMode();
+<endif>
+<if(!lexer.memberMethods.setType)>
 public function setType(int t) => self.base.setType(t);
+<endif>
+<if(!lexer.memberMethods.setMode)>
 public function setMode(int m) => self.base.setMode(m);
+<endif>
 >>
 
 Lexer(lexer, atn, actionFuncs, sempredFuncs, superClass) ::= <<
@@ -430,7 +492,11 @@ public class <lexer.name> {
 	<endif>
 	// TODO: EOF string
 
-	<lexerDelegations(actionFuncs, sempredFuncs)>
+	<lexerDelegations(lexer, actionFuncs, sempredFuncs)>
+	<if(namedActions.members)>
+
+	<namedActions.members>
+	<endif>
 	<dumpActions(lexer, "", actionFuncs, sempredFuncs)>
 }
 
@@ -550,9 +616,9 @@ public const int <lexer.name><first(lexer.escapedChannels)> = <lexer.escapedChan
 // <lexer.name><first(rest(lexer.escapedModeNames))> is the <lexer.name> mode.
 public const int <lexer.name><first(rest(lexer.escapedModeNames))> = 1;
 <endif>
-<if(namedActions.members)>
+<if(namedActions.definitions)>
 
-<namedActions.members>
+<namedActions.definitions>
 <endif>
 >>
 
