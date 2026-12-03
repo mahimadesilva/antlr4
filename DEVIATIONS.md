@@ -1200,3 +1200,75 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Change: Checks that `ConsoleErrorListenerINSTANCE` prints `line 3:14 token recognition error at: '#'` on stderr (through a `test:Mock` of `io:fprintln`, which passes calls through to the real function outside that test: set in a `@test:BeforeSuite` function and restored by the test's `after` hook, even when it fails) and that its report methods print nothing; that a proxy forwards each of the four calls to every delegate in order (two recording listeners around a default one), including the lexer's call with no offending symbol and an exception, and accepts an empty list; that each listener is an `ErrorListener`; and the K82 panic; against Java's `ConsoleErrorListener`, `ProxyErrorListener` and `BaseErrorListener`. Java's `println` and `io:fprintln` end the line with the platform separator (`\r\n` on Windows; measured), Go's `Fprintln` with `\n`; the test infrastructure drops `\r` from a program's output (`StreamReader.java`). The pass-through, the lexer's call and the correction about `io:fprintln` came from the review of files 31 and 32 (R-31to32-1, R-31to32-2, R-31to32-4).
 - Reason: D132 departs from Go, and the console text is what every error test prints
 - Behaviour impact: none (not part of the built package)
+
+### D134: the exceptions' embedded base exception, optional fields and `toString`
+- Go: `runtime/Go/antlr/v4/errors.go:13-98` `RecognitionException`, `BaseRecognitionException`, `NewBaseRecognitionException`, and the embedded `*BaseRecognitionException` of the four exception structs (lines 100-227)
+- Java: n/a
+- Ballerina: `runtime/Ballerina/errors.bal`
+- Kind: language
+- Change: The embedded `*BaseRecognitionException` is a field `base`, initialised with `new` and replaced by the constructor's `newBaseRecognitionException(...)` (as D46), and each exception delegates `getMessage`, `getOffendingToken`, `getInputStream`, `getExpectedTokens` and `toString` (Go's zero-argument `String()`, Q7) to it; Go's writes to promoted fields (`i.offendingToken = ...`) go through `base`. Fields and parameters that hold Go pointers or interfaces are optional (`Recognizer?`, `Token?`, `RuleContext?`, `IntStream?`, `ATNConfigSet?`), with Go's zero values as defaults. `getExpectedTokens` and the constructor copy `recognizer` to a local before testing it (E22), and `getExpectedTokens` casts `getATN()`, which the `Recognizer` stub declares as `ATN?`, with `<ATN>`, which panics where Go would dereference nil. `newLexerNoViableAltException` takes `Lexer?`, since the lexer simulator may have no recognizer (`lexer_atn_simulator.go:318` tests it for nil). The `RecognitionException` stub is gone; `Lexer` is stubbed as an object type that includes `Recognizer`, and the `Recognizer` stub gained `getState` and `getATN`, until files 34 and 35.
+- Reason: section 3.2 (Pattern 1), section 3.5 (nil, fields), section 2 (`String()`, Q7), E22
+- Behaviour impact: none
+
+### D135: the exception classes are distinct
+- Go: `runtime/Go/antlr/v4/errors.go:100, 127, 178, 199, 237` `LexerNoViableAltException`, `NoViableAltException`, `InputMisMatchException`, `FailedPredicateException`, `ParseCancellationException`
+- Java: n/a
+- Ballerina: `runtime/Ballerina/errors.bal`
+- Kind: language
+- Change: The five classes are `distinct class`. Go tells them apart with a type switch (`error_strategy.go:105-114`), and classes are structural (E41): `InputMisMatchException` has only the `base` field and the delegations, so without `distinct` every other exception with a `base` field would pass `is InputMisMatchException`, and `FailedPredicateException`, tested after it in Go's switch, would be reported as a mismatched input. `BaseRecognitionException` and the object type `RecognitionException` stay plain; each class still belongs to `RecognitionException` (E41), and `tests/e40_probe_test.bal` now checks that for `BaseRecognitionException` and `LexerNoViableAltException`.
+- Reason: section 3.5 (type-tested families), Q6, E41
+- Behaviour impact: none (checked in D141's test)
+
+### D136: `LexerNoViableAltException.toString` follows Java
+- Go: `runtime/Go/antlr/v4/errors.go:119-125` `(*LexerNoViableAltException).String`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/LexerNoViableAltException.java` `toString`
+- Ballerina: `runtime/Ballerina/errors.bal` `LexerNoViableAltException.toString`
+- Kind: java-over-go
+- Change: The symbol is escaped with `escapeWhitespace(symbol, false)` and the result is `LexerNoViableAltException('<symbol>')`, as Java's `String.format("%s('%s')", ...)`; Go returned `"LexerNoViableAltException" + symbol`, unescaped (`// K25`). Go's `l.input.Size()` and `l.input.(CharStream)` are `<IntStream>` and `<CharStream>` casts of the base's `input`.
+- Reason: K25 (decided 2026-11-30)
+- Behaviour impact: the text of a lexer exception, e.g. `LexerNoViableAltException('\t')` for a tab; no descriptor prints it. Checked in D141's test.
+
+### D137: `NoViableAltException`'s offending token is the base exception's
+- Go: `runtime/Go/antlr/v4/errors.go:127-176` `NoViableAltException`, `NewNoViableAltException`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/NoViableAltException.java` constructors (`setOffendingToken(offendingToken)`)
+- Ballerina: `runtime/Ballerina/errors.bal` `NoViableAltException`, `newNoViableAltException`
+- Kind: java-over-go
+- Change: Go's struct declares its own `offendingToken` and `ctx` fields, which hide the base exception's, so `GetOffendingToken()` returned nil and the field `ctx` was never set; both fields are left out, and the constructor writes the offending token to `base` (`// K14`). The constructor replaces nil arguments as Go does (K86, Go kept), in the section 3.5 form `T x = x0 is () ? d : x0;` with the four parameters renamed `input0`, `startToken0`, `offendingToken0` and `ctx0` (section 2), and Go's statements in comments; `input` is cast with `<TokenStream>`, which panics on nil as Go's type assertion does.
+- Reason: K14 (decided 2026-11-30), K86 (closed 2026-12-03), section 2 (assigned parameters), E44
+- Behaviour impact: `getOffendingToken()` returns the offending token, as in Java, where Go's returned nil; `DefaultErrorStrategy` (file 47) reads the token through the base exception. Checked in D141's test.
+
+### D138: Java's `InputMismatchException(Parser, int, ParserRuleContext)` added
+- Go: n/a (`runtime/Go/antlr/v4/errors.go:182-193` has only `NewInputMisMatchException(recognizer)`)
+- Java: `runtime/Java/src/org/antlr/v4/runtime/InputMismatchException.java` second constructor
+- Ballerina: `runtime/Ballerina/errors.bal` `newInputMisMatchExceptionWithState`
+- Kind: added
+- Change: A second constructor that takes the ATN state and the context, sets the base's `offendingState` to the state (Java's `setOffendingState`) and the offending token to the current token. Java's `DefaultErrorStrategy.recoverInline` uses it for the context and state saved by `sync`, which Go lacks (K16); it is added here so that `error_strategy.bal` (file 47) can use it.
+- Reason: K16 (decided 2026-11-30)
+- Behaviour impact: none until file 47 (checked in D141's test)
+
+### D139: `FailedPredicateException` reads the ATN through `IATNSimulator.ATN()`
+- Go: `runtime/Go/antlr/v4/errors.go:214` `recognizer.GetInterpreter().atn.states[recognizer.GetState()]`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/FailedPredicateException.java` constructor (`recognizer.getInterpreter().atn.states.get(...)`)
+- Ballerina: `runtime/Ballerina/errors.bal` `newFailedPredicateException`
+- Kind: language
+- Change: Go's `Parser.GetInterpreter()` returns the struct `*ParserATNSimulator`, and the constructor reads its `atn` field. The `Parser` stub's `getInterpreter()` returns the object type `IATNSimulator?` instead (section 3.5: an object type's method returns an object type, E40), so the constructor calls its `ATN()` method, which returns that field, and casts the result with `<IATNSimulator>` and `<ATN>`, which panic where Go would dereference nil. The state is cast with `<ATNState>` from `ATN.states` (`ATNState?[]`), and Go's `trans.(*PredicateTransition)` with `ok` is `if trans is PredicateTransition`, with Go's `trans2` as a local. A state whose first transition isn't a predicate gives rule and predicate index 0, as in Go (K87, Go kept).
+- Reason: section 3.5 (E40; type assertions), K87 (closed 2026-12-03)
+- Behaviour impact: none (checked in D141's test)
+
+### D140: `ParseCancellationException.getMessage` returns Java's empty message
+- Go: `runtime/Go/antlr/v4/errors.go:237-259` `ParseCancellationException` and its three methods (`panic("implement me")`)
+- Java: `runtime/Java/src/org/antlr/v4/runtime/misc/ParseCancellationException.java`
+- Ballerina: `runtime/Ballerina/errors.bal` `ParseCancellationException`
+- Kind: java-over-go
+- Change: `getMessage()` returns `""`, Java's null message (K85), where Go panicked (`// K3`); `getOffendingToken` and `getInputStream`, which Java's class doesn't have, keep Go's panic. Go's value-receiver methods are methods of the class, which is used through references as Go uses the struct through pointers (section 3.5). Java's cause and the `ParseCancellationError` sentinel (Q3a) are added with `error_strategy.go` (file 47), where `BailErrorStrategy` builds the exception (decided 2026-12-03).
+- Reason: K3 (decided 2026-11-30), K85 (closed 2026-12-03)
+- Behaviour impact: none: under Q3a the bail path no longer reports the exception, so nothing calls `getMessage` on it (checked in D141's test)
+
+### D141: tests/errors_test.bal
+- Go: n/a
+- Java: `runtime/Ballerina/experiments/ref/ErrorsCheck.java` (local only) printed the expected values
+- Ballerina: `runtime/Ballerina/tests/errors_test.bal`, and the test doubles in `tests/error_listener_test.bal`
+- Kind: added
+- Change: On a hand-built parser ATN (a state with cached next tokens {5, 7}, a predicate transition for rule 2 and predicate 3, and a precedence predicate transition), checks against Java's exceptions: the base exception's message, offending state from the recognizer (-1 without one), expected tokens (`()` without a recognizer) and `toString` (K84, Go kept); `LexerNoViableAltException`'s text for an index on a letter, a tab, a non-BMP character, the end and -1 (D136), its state, empty message (K85), input, start index and configurations; `NoViableAltException` with all arguments nil (Go.stg's call) and with all given, including the offending token (D137); both `InputMisMatchException` constructors (D138); `FailedPredicateException`'s message with and without a fail message, rule and predicate index, at a precedence predicate (0 and 0), offending token, context and state (D139); `ParseCancellationException` (D140); and that each exception is a `RecognitionException` and only an instance of its own class (D135). The doubles in `tests/error_listener_test.bal` were extended: `TestRecognizer` (also a `Lexer`) and `TestParser` implement the new stub methods, with settable state, ATN, interpreter, context, input and current token, and `TestException` implements `RecognitionException`'s three methods. A `TestTokenStream` double is in the new file.
+- Reason: D135 to D140 depart from Go or from Java's shape
+- Behaviour impact: none (not part of the built package)
