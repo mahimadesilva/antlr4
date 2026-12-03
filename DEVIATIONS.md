@@ -1507,3 +1507,30 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Reason: the file is new
 - Behaviour impact: none (not part of the built package)
 
+
+### D168: `setTokenFactory` is public
+- Go: `runtime/Go/antlr/v4/token_source.go:15` `TokenSource.setTokenFactory`; `runtime/Go/antlr/v4/lexer.go:162` `(*BaseLexer).setTokenFactory`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/TokenSource.java:73` and `Lexer.java:199` `setTokenFactory` (public)
+- Ballerina: `runtime/Ballerina/token_source.bal` `TokenSource.setTokenFactory`; `runtime/Ballerina/lexer.bal` `BaseLexer.setTokenFactory`; the test double `FakeTokenSource` in `tests/token_test.bal`
+- Kind: language
+- Change: Both are `public`, as in Java, where Go's are unexported. A class in another module can't include an object type that has a non-public method (Q2, constraint 4), so a generated lexer couldn't include `*antlr:Lexer`, which includes `*TokenSource`.
+- Reason: Q2 for the generated lexer (decided 2026-12-03, option (a))
+- Behaviour impact: none; other modules can now call `setTokenFactory`, as Java code can
+
+### D169: the lexer simulator's `reset` is public
+- Go: `runtime/Go/antlr/v4/lexer_atn_simulator.go:24` `ILexerATNSimulator.reset`, `:112` `(*LexerATNSimulator).reset`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/LexerATNSimulator.java:123` `reset` (public)
+- Ballerina: `runtime/Ballerina/lexer_atn_simulator.bal` `ILexerATNSimulator.reset`, `LexerATNSimulator.reset`; the test double `FakeLexerSim` in `tests/lexer_test.bal`
+- Kind: language
+- Change: Both are `public`, as in Java, so a simulator in another module (the test suite's `PositionAdjustingLexerATNSimulator`, `Go.test.stg:167-182`) can include `*antlr:ILexerATNSimulator` or delegate `reset` (Q2, constraint 4).
+- Reason: Q2 for the generated lexer (decided 2026-12-03, option (a))
+- Behaviour impact: none
+
+### D170: `BaseLexer.base` is public
+- Go: `runtime/Go/antlr/v4/lexer.go:32` `BaseLexer`'s embedded `*BaseRecognizer` (exported through embedding)
+- Java: n/a (`Lexer extends Recognizer`)
+- Ballerina: `runtime/Ballerina/lexer.bal` `BaseLexer.base`
+- Kind: language
+- Change: The field that stands for Go's embedded `*BaseRecognizer` (D144) is `public`, so generated code can set `base.base.ruleNames`, `literalNames`, `symbolicNames` and `grammarFileName` as `Go.stg:1563-1566` sets the promoted fields (Q2, constraint 5). Go's embedded field is exported because its type name is.
+- Reason: Q2 for the generated lexer (decided 2026-12-03, option (a))
+- Behaviour impact: none
