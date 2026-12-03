@@ -1435,3 +1435,30 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Reason: K101 (Go kept), E5b
 - Behaviour impact: none: the panic is Go's, and nothing sets the bypass option (K101)
 
+### D160: the common token stream's shape
+- Go: `runtime/Go/antlr/v4/common_token_stream.go` (whole file)
+- Java: n/a
+- Ballerina: `runtime/Ballerina/common_token_stream.bal`
+- Kind: naming
+- Change: The `index` field is `index_`, because it clashes with the `index()` method (Q7, E7). `NewCommonTokenStream`'s struct literal is `new` plus one assignment per field (section 3.5). Nil results are optional types: `LT`/`LB` return `Token?`, and `GetTokens`, `GetHiddenTokensToRight`/`ToLeft` and `filterForChannel` return `Token[]?`; the nil interface `tokenSource` is `TokenSource?`, cast where Go calls it. The assigned parameters are `stop0` (`GetTokens`) and `i0` (`NextTokenOnChannel`, `previousTokenOnChannel`); `Release`'s blank parameter is `_p1`; the locals `from` and the parameter `start` are quoted (`'from`, `'start`). The results of `Sync` that Go discards are assigned to `_`. `GetTextFromInterval`'s `s += t.GetText()` collects parts and joins them (section 3.4). The class includes `*TokenStream`.
+- Reason: Q7, E7, sections 2, 3.4 and 3.5
+- Behaviour impact: none
+
+### D161: K21's token-stream items follow Java
+- Go: `runtime/Go/antlr/v4/common_token_stream.go:69-73, 162, 207-227, 232-238` (`Reset`, `GetTokens`, `NextTokenOnChannel`, `previousTokenOnChannel`)
+- Java: `runtime/Java/src/org/antlr/v4/runtime/BufferedTokenStream.java` `reset`, `get(int, int)`, `nextTokenOnChannel`, `previousTokenOnChannel`
+- Ballerina: `runtime/Ballerina/common_token_stream.bal`
+- Kind: java-over-go
+- Change: `reset` only seeks to 0, keeping the buffered tokens (Go also cleared `tokens` and `fetchedEOF`, kept as a comment); `getTokens` includes `stop` (Go's loop stopped before it); `nextTokenOnChannel` uses its `channel` parameter (Go's was blank and used `c.channel`), so the parameter is named `channel` as in Java; `previousTokenOnChannel` syncs, returns the last index when `i` is past the buffer, and stops at EOF, as Java's does (Go's loop is kept as a comment). Each place is marked `// K21`.
+- Reason: K21 (decided 2026-11-30: follow Java)
+- Behaviour impact: `reset` keeps the tokens; `getTokens` returns one more token; `getHiddenTokensToRight(i, ch)` with `ch` other than the stream's channel and `LT(-k)` across a hidden EOF follow Java. The test driver uses channel 0, so `nextTokenOnChannel`'s two callers pass the stream's own channel; no descriptor calls `getTokens` or `reset` on a token stream. Checked in D162
+
+### D162: tests/common_token_stream_test.bal
+- Go: n/a
+- Java: `runtime/Ballerina/experiments/ref/CommonTokenStreamCheck.java` (local only) printed the expected values
+- Ballerina: `runtime/Ballerina/tests/common_token_stream_test.bal`; `tests/lexer_test.bal` changed
+- Kind: added
+- Change: Over `tests/lexer_test.bal`'s lexer double, which now sends `h` to channel 1: `LT` and `LA` forward and backward, `consume` (and the panic at EOF), `seek`, `index`, `size`, the hidden tokens to the right and left (with `-1`, the hidden channel and the default channel, and the range panic), `getTokens` with and without a type set (K21), the text of the whole stream, an interval, two tokens and a negative interval, `reset` keeping the tokens (K21), `getNumberOfOnChannelTokens`, the tokens' text with their channels, a stream whose first tokens are hidden, and a stream on channel 1. It asserts Go's results where K102 and K103 keep Go: `LT(-3)` past the first token is nil, and `LT(2)` past the last token on channel 1 panics.
+- Reason: the file is new
+- Behaviour impact: none (not part of the built package)
+

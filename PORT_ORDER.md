@@ -83,7 +83,7 @@ Phase 2a: files 1 to 40. Phase 2b: files 41 to 48.
 | 36 | [x] | lexer_action.go | 452 | Nothing stubbed. K12, K13, K25 applied (D150); K96 closed with Go kept. Tested in D151
 | 37 | [x] | lexer_action_executor.go | 173 | Nothing stubbed. No `*Collectable`; in the E40 probe as a `Collectable` (D152). K4 applied (D153); K97 closed with Go kept. Tested in D155
 | 38 | [x] | atn_deserializer.go | 684 | Nothing stubbed. E50: `loopEndStateIntPair.item0` is an `ATNState?` (D157); the E40 probe gained a test for each family (D158). K30 and K99 to K101 closed with Go kept (D159). Tested in D158 |
-| 39 | [ ] | common_token_stream.go | 450 | |
+| 39 | [x] | common_token_stream.go | 450 | Nothing stubbed. Sorts after `atn_simulator.bal` (E50). K21 applied (D161); K102 to K107 closed with Go kept. Tested in D162 |
 | 40 | [ ] | lexer_atn_simulator.go | 677 | Watch: Q3b (option (c)): `failOrAccept` returns `newLexerNoViableAltException(...)`, and it, `execATN`, `matchATN` and `'match` (also in `ILexerATNSimulator`) return `int|RecognitionException`; `matchATN` returns early before its debug print; `'match` releases `mark` on both paths (PORTING.md section 3.3) |
 | 41 | [ ] | tokenstream_rewriter.go | 662 | |
 | 42 | [ ] | prediction_mode.go | 536 | |
