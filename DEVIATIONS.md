@@ -1568,7 +1568,7 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Java: `Java.stg:926-942` `LexerFile`
 - Ballerina: `Ballerina.stg` `LexerFile`
 - Kind: language
-- Change: No package clause (a Ballerina module is its folder, so `-package` has no effect), and no `fmt`, `sync` and `unicode` imports with their `var _ = ...` uses: an unused import is an error (E21), and the file needs only `import antlr/antlr4 as antlr;` (Q1). The grammar's `@includes` go before that import and its `@header` right after it, so a header may hold more imports (Ballerina wants all imports before other declarations); an action that prints needs `@header { import ballerina/io; }` (E51).
+- Change: No package clause (a Ballerina module is its folder, so `-package` has no effect), and no `sync` and `unicode` imports with their `var _ = ...` uses: an unused import is an error (E21). `import antlr/antlr4 as antlr;` (Q1) and `import ballerina/io;` (D186, kept used by `type <lexer.name>IoUsed io:Printable;`, like Go's `fmt`) are always emitted; a grammar `@header` must not import `ballerina/io` again (`redeclared import module`; `experiments/phase3a_checks/bal/Acts.g4` was updated to drop it). The grammar's `@includes` go before those imports and its `@header` right after them, so a header may hold more imports (Ballerina wants all imports before other declarations).
 - Reason: E21, Q1
 - Behaviour impact: none
 
@@ -1579,7 +1579,7 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Kind: language
 - Change: The struct embedding `*antlr.BaseLexer` is a class that includes `*antlr:Lexer` and holds `public antlr:BaseLexer base = new`, which `new<Lexer>` replaces with `antlr:newBaseLexer(input)` (a field default can't call it, E43); the 30 `Lexer` methods it doesn't override are one-line delegations to `base`, and `action` and `sempred` are overridden only when the grammar has actions or predicates, as Go defines them. `new<Lexer>` sets `l.base.virt = l`, which `Go.stg` doesn't (Go's `Virt` stays the `BaseLexer`), so `BaseLexer`'s calls through `virt` reach the generated lexer, as Java's virtual calls do; it passes `l` to `antlr:newLexerATNSimulator` as Go passes `l`, and sets the rule, literal and symbolic names and the grammar file name on `l.base.base` (D170). Go's methods outside the struct (`Action`, `Sempred`, `<Rule>_Action`, `<Rule>_Sempred`) are inside the class, before the module-level declarations that Go writes first. `<Rule>_Action` and `<Rule>_Sempred` drop Go's `format="cap"`, which only exported them (lexer rule names start upper-case anyway, and Java's are private), and both are non-public; the dispatch calls them by the same name, where Go calls `<f.name>_Action` but defines `<r.escapedName; format="cap">_Action`. `New<Lexer>` is `new<Lexer>`, `<Lexer>Init` is `<lexer>Init` (D173), and the receivers `l` and `p` are `self`. `channelNames` and `modeNames` stay non-public fields (K111). Go's `superClass` option is kept as Go has it (the field's type), which, as in Go, doesn't build with `newBaseLexer`.
 - Reason: Q2 for the generated lexer (decided 2026-12-03, option (a)), section 2, E43
-- Behaviour impact: a lexer method that user code adds can't override `BaseLexer`'s; with `virt` set, `nextToken` calls the generated `emit`, which delegates to `BaseLexer.emit`, so the tokens are Go's (E51)
+- Behaviour impact: with `virt` set and `@members` inside the class (D185), a lexer's `@members` can override any of the 30 delegated `Lexer` methods (including `nextToken` and `emit`, reached via `virt`), matching Java; otherwise `emit` delegates to `BaseLexer.emit`, so the tokens are Go's (E51)
 
 ### D176: the lexer's static data
 - Go: `Go.stg:1497-1552` `<Grammar>LexerStaticData`, `<grammar>LexerInit`, `<Lexer>Init`
@@ -1661,3 +1661,21 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Change: Neither type redeclares its included parent methods (`TokenSource`/`Recognizer` on `Lexer`, `IATNSimulator` on `ILexerATNSimulator`), because doing so breaks the runtime build with 70 E40-style errors (E56). Callers in other modules that need an included method (such as `decisionToDFA` on `ILexerATNSimulator`) assign the value to the parent object type (`antlr:IATNSimulator`) and call it there.
 - Reason: E52, E56, section 3.2 (decided 2026-12-04, phase 4a: option (a′))
 - Behaviour impact: none; assignability to the parent object types is preserved on cached builds
+
+### D185: lexer `@members` inside the class, `@definitions` at module level, and delegation omission
+- Go: `Go.stg:1607-1610` `Lexer` (`@members` at package level; `@definitions` ignored)
+- Java: `Java.stg:981` `Lexer` (`@members` inside the lexer class)
+- Ballerina: `Ballerina.stg` `Lexer`, `lexerDelegations`; `BallerinaTarget.LexerAdaptor`
+- Kind: language
+- Change: `Lexer` renders `<namedActions.members>` inside the lexer class (after `lexerDelegations`), matching Java, because Ballerina has no methods outside a class; and renders `<namedActions.definitions>` at module level (as `Dart.stg` does) for helper classes and functions. `BallerinaTarget` registers `LexerAdaptor` on `Lexer.class`, exposing a `memberMethods` map of method names declared in `@members` (`function <name>(`), and `lexerDelegations` omits any delegated method (including default `action`/`sempred`) whose name is in `memberMethods`, so `@members` can override `nextToken`, `emit`, or any other `Lexer` method.
+- Reason: phase 4a decision (2026-12-04, option (a)): needed for `LexerExec/PositionAdjustingLexer`
+- Behaviour impact: `@members` fields are instance fields on the lexer class (accessed through `self`), and `@members` methods can override delegated `Lexer` methods (`experiments/phase3a_checks/bal/Acts.g4` updated to use `self.count`)
+
+### D186: `LexerFile` always imports `ballerina/io`
+- Go: `Go.stg:1459-1476` `LexerFile` (always imports `"fmt"`, kept used by `var _ = fmt.Printf`)
+- Java: `Java.stg:926-942` (`System.out` needs no import)
+- Ballerina: `Ballerina.stg` `LexerFile`
+- Kind: language
+- Change: `LexerFile` always imports `ballerina/io` right after `import antlr/antlr4 as antlr;` and keeps the import used with a non-public `type <lexer.name>IoUsed io:Printable;` (named with `<lexer.name>` so a lexer and parser in one module don't clash). Updates D174.
+- Reason: phase 4a decision (2026-12-04, option (a)): lexer test actions call `io:println`/`io:print` without a grammar `@header`
+- Behaviour impact: none; grammars must not import `ballerina/io` again in `@header` (`redeclared import module`; `experiments/phase3a_checks/bal/Acts.g4` updated)
