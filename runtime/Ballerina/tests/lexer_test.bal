@@ -2,8 +2,8 @@ import ballerina/test;
 
 // A lexer simulator double: each match consumes one character and returns its code point
 // as the token type. A space skips, '+' asks for more, 'e' sets an empty text override,
-// and '#' or a tab fails with a LexerNoViableAltException (returned, Q3b); with failAtEOF,
-// so does a match at EOF.
+// 'h' goes to channel 1, and '#' or a tab fails with a LexerNoViableAltException (returned,
+// Q3b); with failAtEOF, so does a match at EOF.
 class FakeLexerSim {
     *ILexerATNSimulator;
 
@@ -48,6 +48,8 @@ class FakeLexerSim {
             lexer.more();
         } else if c == 101 { // 'e'
             lexer.setText("");
+        } else if c == 104 { // 'h'
+            lexer.setChannel(1);
         }
         return c;
     }
