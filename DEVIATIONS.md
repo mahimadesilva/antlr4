@@ -1272,3 +1272,21 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Change: On a hand-built parser ATN (a state with cached next tokens {5, 7}, a predicate transition for rule 2 and predicate 3, and a precedence predicate transition), checks against Java's exceptions: the base exception's message, offending state from the recognizer (-1 without one), expected tokens (`()` without a recognizer) and `toString` (K84, Go kept); `LexerNoViableAltException`'s text for an index on a letter, a tab, a non-BMP character, the end and -1 (D136), its state, empty message (K85), input, start index and configurations; `NoViableAltException` with all arguments nil (Go.stg's call) and with all given, including the offending token (D137); both `InputMisMatchException` constructors (D138); `FailedPredicateException`'s message with and without a fail message, rule and predicate index, at a precedence predicate (0 and 0), offending token, context and state (D139); `ParseCancellationException` (D140); and that each exception is a `RecognitionException` and only an instance of its own class (D135). The doubles in `tests/error_listener_test.bal` were extended: `TestRecognizer` (also a `Lexer`) and `TestParser` implement the new stub methods, with settable state, ATN, interpreter, context, input and current token, and `TestException` implements `RecognitionException`'s three methods. A `TestTokenStream` double is in the new file.
 - Reason: D135 to D140 depart from Go or from Java's shape
 - Behaviour impact: none (not part of the built package)
+
+### D142: the recognizer's object type, optional name lists and quoted `listener`
+- Go: `runtime/Go/antlr/v4/recognizer.go:14-50` `Recognizer`, `BaseRecognizer`, `NewBaseRecognizer`, and the methods
+- Java: n/a
+- Ballerina: `runtime/Ballerina/recognizer.bal`
+- Kind: language
+- Change: `BaseRecognizer` includes no object type: like Go's struct, it lacks `GetATN`, so it is not a `Recognizer`; the lexer and parser that embed it are. The name lists are `string[]?` with `()` as Go's nil, since `parser_atn_simulator.go:1471` tests `GetLiteralNames() != nil` and `trees.go` tests rule names for nil; `getError` returns, and `setError` takes, `RecognitionException?` (Go.stg passes nil to `SetError`). The object type's unnamed parameters take Java's names (`_localctx`, `ruleIndex`, `actionIndex`, `localctx`, `precedence`), and Go's blank ones are `_p1` to `_p3`. `listener` is a keyword and is quoted (`'listener`, E7). `getATN` returns `ATN?` (Go's `*ATN`), so `errors.bal`'s `<ATN>` cast stays. `GetErrorHeader` casts the offending token with `<Token>`, which panics where Go would dereference nil. `fmt.Println` is `io:println`, and the unused caches `tokenTypeMapCache` and `ruleIndexMapCache` are `map<int>`. The `Recognizer` stub is gone.
+- Reason: section 3.5 (nil, interface parameters), section 2 (unnamed and blank parameters, keywords), E7
+- Behaviour impact: none
+
+### D143: tests/recognizer_test.bal
+- Go: n/a
+- Java: `runtime/Java/src/org/antlr/v4/runtime/Recognizer.java` (expected values read from the code)
+- Ballerina: `runtime/Ballerina/tests/recognizer_test.bal`, and the test doubles in `tests/error_listener_test.bal`
+- Kind: added
+- Change: Checks the new recognizer's state (-1), single console listener and empty name lists; the name getters (with K89's token names), state and error setters; that added listeners receive a dispatched call in order and that `removeErrorListeners` empties the list; `getTokenErrorDisplay` for no token, escaped whitespace, and empty text (K91); `getErrorHeader`; and Go's panics (K88, K90). `TestRecognizer` and `TestParser` now delegate the `Recognizer` methods to a `BaseRecognizer` (created in `init`, since a field default can't call a non-isolated function, E43), and `tests/errors_test.bal` sets their state with `setState`.
+- Reason: the Recognizer stub is replaced
+- Behaviour impact: none (not part of the built package)
