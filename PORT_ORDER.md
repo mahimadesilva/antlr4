@@ -74,9 +74,9 @@ Phase 2a: files 1 to 40. Phase 2b: files 41 to 48.
 | 27 | [x] | atn_simulator.go | 41 | dfa.go: DFA; dfa_state.go: NewDFAState. Ported with file 29 (`ATNSimulatorError` is a module variable built with `NewDFAState`, so a panicking stub would stop module initialization). Nothing left stubbed |
 | 28 | [x] | ll1_analyzer.go | 219 | Nothing stubbed. Tested in D120 |
 | 29 | [x] | dfa_state.go | 170 | lexer_action_executor.go: LexerActionExecutor. Ported with file 27, before file 28. Still stubbed: LexerActionExecutor. No `*Collectable` (D112) |
-| 30 | [x] | dfa.go | 175 | dfa_serializer.go: NewDFASerializer, NewLexerDFASerializer. Nothing left stubbed: `dfa_serializer.bal` (file 31) went into the same commit. Tested in D124; the text of a DFA with states comes with file 31 |
-| 31 | [ ] | dfa_serializer.go | 158 | Watch: `fmt.Sprint(s.predicates)` (`dfa_serializer.go:98`) prints Go's space-separated list where Java's `Arrays.toString` uses `, `; this reaches `<DumpDFA()>` output; expect a K entry (K70 decided the same for `DFAState.toString`). `dfa_serializer.bal` was committed with files 22 to 30 (`771a36daa`), before its review; tick it after the review |
-| 32 | [ ] | error_listener.go | 100 | errors.go: RecognitionException; parser.go: Parser; recognizer.go: Recognizer. Watch: E40 (`ErrorListener.reportAmbiguity` and friends take `*DFA` and `*ATNConfigSet`, review R-14to21-3); keep the listener classes in Go-named files and keep `tests/e40_probe_test.bal` passing (E46, D125) |
+| 30 | [x] | dfa.go | 175 | dfa_serializer.go: NewDFASerializer, NewLexerDFASerializer. Nothing left stubbed: `dfa_serializer.bal` (file 31) went into the same commit. Tested in D124; the text of a DFA with states in D130 (file 31) |
+| 31 | [x] | dfa_serializer.go | 158 | Nothing stubbed. Ported in `771a36daa` with file 30; finished with its D entries (D126 to D129, K25, K76; K77 closed with Go kept) and tested in D130 |
+| 32 | [x] | error_listener.go | 100 | errors.go: RecognitionException; parser.go: Parser; recognizer.go: Recognizer. Still stubbed: Parser (empty), RecognitionException (empty), Recognizer (sempred, precpred). E40: the listener classes stay in `error_listener.bal`, which sorts after `dfa_state.bal`; `tests/e40_probe_test.bal` passes (D131). Tested in D133 |
 | 33 | [ ] | errors.go | 259 | lexer.go: Lexer; parser.go: Parser; recognizer.go: Recognizer |
 | 34 | [ ] | recognizer.go | 241 | |
 | 35 | [ ] | lexer.go | 426 | lexer_atn_simulator.go: ILexerATNSimulator |

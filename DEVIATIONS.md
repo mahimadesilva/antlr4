@@ -1128,3 +1128,75 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Change: Assigns a `PredictionContext`, an `ATNConfig`, an `ATNConfigSet` and a `DFAState` to `Collectable`, a rule start and a rule stop state to `ATNState`, and a terminal and an error node to `TerminalNode` and `ErrorNode`, and tests each with `is`. If a file added later breaks their subtyping through E40, the test file fails to compile with errors at these assignments, rather than somewhere unrelated (checked with file 32's `ErrorListener` shape in `a_error_listener.bal`).
 - Reason: E40, E46 (the section 3.2 exception depends on file order); review of files 22 to 30
 - Behaviour impact: none (not part of the built package)
+
+### D126: the serializers' String becomes toString; LexerDFASerializer embeds by composition
+- Go: `runtime/Go/antlr/v4/dfa_serializer.go:15-19, 37, 107-124` `DFASerializer`, `(*DFASerializer).String`, `LexerDFASerializer`, `(*LexerDFASerializer).getEdgeLabel`, `(*LexerDFASerializer).String`
+- Java: n/a
+- Ballerina: `runtime/Ballerina/dfa_serializer.bal` `DFASerializer.toString`, `LexerDFASerializer`
+- Kind: naming
+- Change: Both `String` methods become `toString` (Q7). `buf += ...` becomes pushes onto a `string[]` joined at the end, and `len(buf) == 0` tests the number of parts (non-empty parts, so the same test). `LexerDFASerializer`'s embedded `*DFASerializer` is a field `base`, initialised with `new` where Go's zero value is nil (as D46), and replaced by `newLexerDFASerializer`; `GetStateString` is delegated, and the fields are read through `base`. The `dfa` field is `DFA?`, and `toString` casts it, as Go's nil `dfa` would panic. `sb.Grow(6)` is dropped with a comment.
+- Reason: Q7, E12, section 3.2 (Pattern 1), section 3.4 (builders)
+- Behaviour impact: none
+
+### D127: DFA dump edge labels follow Java's Vocabulary.getDisplayName
+- Go: `runtime/Go/antlr/v4/dfa_serializer.go:71-81` `(*DFASerializer).getEdgeLabel`; `:21-35` `NewDFASerializer`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/dfa/DFASerializer.java` `getEdgeLabel` (`vocabulary.getDisplayName(i - 1)`), `runtime/Java/src/org/antlr/v4/runtime/VocabularyImpl.java` `getDisplayName`
+- Ballerina: `runtime/Ballerina/dfa_serializer.bal` `DFASerializer.getEdgeLabel`, `newDFASerializer`
+- Kind: java-over-go
+- Change: An empty literal name (Go's generated stand-in for Java's null) falls through to the symbolic name, and an empty symbolic name to the number (`// K25`); Go returned the entry at the index, even `""`. `literalNames` and `symbolicNames` are non-optional `string[]`, since `NewDFASerializer` replaces nil with an empty list; Go's `!= nil` tests in `getEdgeLabel`, always true, are dropped with a comment, and the constructor's parameters are renamed `literalNames0`/`symbolicNames0` and defaulted with `?:` (section 3.5, E44).
+- Reason: K25 (decided 2026-11-30), section 3.5
+- Behaviour impact: a `<DumpDFA()>` edge on a token with no literal name prints its symbolic name (or its number for token type 0), where Go printed an empty label (`s0--...`) for any such token whose type is below the last literal token's, since the generated `LiteralNames` has `""` there (the tool trims only trailing nulls). Checked in D130's test.
+
+### D128: an accepting state's predicates print as Java's list in a DFA dump
+- Go: `runtime/Go/antlr/v4/dfa_serializer.go:97-98` `"=>" + fmt.Sprint(s.predicates)`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/dfa/DFASerializer.java` `getStateString` (`Arrays.toString(s.predicates)`)
+- Ballerina: `runtime/Ballerina/dfa_serializer.bal` `DFASerializer.getStateString`
+- Kind: java-over-go
+- Change: The predictions are joined with `", "` inside brackets (`// K76`), as D114 does for `DFAState.toString`; `fmt.Sprint(s.prediction)` is `prediction.toString()`.
+- Reason: K76 (decided 2026-12-03)
+- Behaviour impact: `:s2=>[({1:2}?, 1), ({1:3}?, 2)]` where Go printed `:s2=>[({1:2}?, 1) ({1:3}?, 2)]`, in `<DumpDFA()>` and `showDFA` output for a state resolved by predicates; no descriptor's expected output has one (K76). Checked in D130's test.
+
+### D129: a lexer DFA edge label for an invalid code point
+- Go: `runtime/Go/antlr/v4/dfa_serializer.go:115-122` `(*LexerDFASerializer).getEdgeLabel` (`sb.WriteRune(rune(i))`)
+- Java: `runtime/Java/src/org/antlr/v4/runtime/dfa/LexerDFASerializer.java` `getEdgeLabel` (`appendCodePoint(i)`)
+- Ballerina: `runtime/Ballerina/dfa_serializer.bal` `LexerDFASerializer.getEdgeLabel`
+- Kind: language
+- Change: The rune is written with `stringFromRune`, which gives U+FFFD for a surrogate, as Go does; Java would append a lone surrogate (section 3.4).
+- Reason: section 3.4 (`string(r)`)
+- Behaviour impact: none: lexer DFA edges are indexed 0 to 127 (`LexerATNSimulatorMaxDFAEdge`, Java's `MAX_DFA_EDGE`), so no surrogate reaches it.
+
+### D130: tests/dfa_serializer_test.bal
+- Go: n/a
+- Java: `runtime/Ballerina/experiments/ref/DfaSerializerCheck.java` (local only) printed the expected values
+- Ballerina: `runtime/Ballerina/tests/dfa_serializer_test.bal`
+- Kind: added
+- Change: A parser DFA dump with an accept state, a state resolved by predicates (K76), a state needing full context, a plain state, edges to the error state and to nil, and edge labels from literal names, symbolic names, neither (K25) and past both lists, with names and without; a lexer DFA dump (a newline, a NUL and a loop edge); each through `DFA.toString`/`toLexerString` (deferred from D124) and through the serializer, against Java's `DFASerializer`, `LexerDFASerializer` and `DFA`. The empty cases (no start state, no states, only error edges) give Go's `""` where Java's serializer gives null (K77, Go kept).
+- Reason: D127 and D128 depart from Go
+- Behaviour impact: none (not part of the built package)
+
+### D131: the error listeners' embedded default listener and parameter types
+- Go: `runtime/Go/antlr/v4/error_listener.go:17-99` `ErrorListener`, `DefaultErrorListener`, `ConsoleErrorListener`, `ProxyErrorListener` and their constructors
+- Java: n/a
+- Ballerina: `runtime/Ballerina/error_listener.bal`
+- Kind: language
+- Change: The embedded `*DefaultErrorListener` of `ConsoleErrorListener` and `ProxyErrorListener` is a field `base`, initialised with `new` where `new(T)` leaves Go's nil (as D46); the console listener delegates the three report methods to it, and the proxy, which overrides all four, keeps the field unused. Parameters that callers may pass as nil are optional (`RecognitionException? e`, as `NotifyErrorListeners` passes a nil error, and `BitSet? ambigAlts`/`conflictingAlts`, which Go's and Java's `DiagnosticErrorListener.getConflictingAlts` test for nil); the recognizer, DFA and configuration set are never nil and stay non-optional; `interface{}` is `any`; the default listener's blank parameters are `_p1` to `_p7`. The object type's methods name the classes `DFA`, `ATNConfigSet` and `BitSet`, which include no object type, as section 3.5 requires; the three classes that include `ErrorListener` stay in `error_listener.bal`, which sorts after `dfa_state.bal` (E46), and `tests/e40_probe_test.bal` (D125) passes. `Parser` is stubbed in `stubs.bal` as an empty object type until `parser.go` (file 43).
+- Reason: section 3.2 (Pattern 1, and the E40 exception), section 3.5 (nil), section 2 (blank parameters), E40, E46
+- Behaviour impact: none
+
+### D132: a proxy listener without delegates panics with Java's message
+- Go: `runtime/Go/antlr/v4/error_listener.go:69-72` `NewProxyErrorListener` (`panic("delegates is not provided")`)
+- Java: `runtime/Java/src/org/antlr/v4/runtime/ProxyErrorListener.java` constructor (`NullPointerException("delegates")`)
+- Ballerina: `runtime/Ballerina/error_listener.bal` `newProxyErrorListener`
+- Kind: java-over-go
+- Change: The parameter is `ErrorListener[]?`, since Go tests it for nil, and `()` panics with `delegates` (`// K82`).
+- Reason: K82 (decided 2026-12-03)
+- Behaviour impact: none through the runtime: the only caller, `getErrorListenerDispatch` (file 34), passes the recognizer's list, which is never nil. Checked in D133's test.
+
+### D133: tests/error_listener_test.bal
+- Go: n/a
+- Java: `runtime/Ballerina/experiments/ref/ErrorListenerCheck.java` (local only) printed the expected values
+- Ballerina: `runtime/Ballerina/tests/error_listener_test.bal`
+- Kind: added
+- Change: Checks that `ConsoleErrorListenerINSTANCE` prints `line 3:14 token recognition error at: '#'` on stderr (through a `test:Mock` of `io:fprintln`) and that its report methods print nothing; that a proxy forwards each of the four calls to every delegate in order (two recording listeners around a default one) and accepts an empty list; that each listener is an `ErrorListener`; and the K82 panic; against Java's `ConsoleErrorListener`, `ProxyErrorListener` and `BaseErrorListener`. Java's `println` ends the line with the platform separator (`\r\n` on Windows), Go's `Fprintln` and `io:fprintln` with `\n`.
+- Reason: D132 departs from Go, and the console text is what every error test prints
+- Behaviour impact: none (not part of the built package)
