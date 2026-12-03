@@ -80,7 +80,7 @@ Phase 2a: files 1 to 40. Phase 2b: files 41 to 48.
 | 33 | [x] | errors.go | 259 | lexer.go: Lexer; parser.go: Parser; recognizer.go: Recognizer. Still stubbed: Lexer (only `*Recognizer`), Parser (`getInterpreter` returning `IATNSimulator?` per E40, `getParserRuleContext`, `getInputStream`, `getCurrentToken`), Recognizer (`sempred`, `precpred`, `getState`, `getATN` returning `ATN?`). K84 to K87 closed with Go kept. Tested in D141 |
 | 34 | [x] | recognizer.go | 241 | Nothing left stubbed. `getATN` keeps `ATN?` (D142); K88 to K91 closed with Go kept. Tested in D143 |
 | 35 | [x] | lexer.go | 426 | lexer_atn_simulator.go: ILexerATNSimulator. Still stubbed: ILexerATNSimulator (all six methods; `'match` returns `int|RecognitionException`, D145). K23 applied (D145, D147); K29 and K92 to K95 closed with Go kept. Tested in D148
-| 36 | [ ] | lexer_action.go | 452 | |
+| 36 | [x] | lexer_action.go | 452 | Nothing stubbed. K12, K13, K25 applied (D150); K96 closed with Go kept. Tested in D151
 | 37 | [ ] | lexer_action_executor.go | 173 | Watch: `Hash()`'s nil-receiver 61 can't be a method; callers test for nil, and `ATNConfig.lHash` uses Java's 0 (D101). Add `LexerActionExecutor` to `tests/e40_probe_test.bal` as a `Collectable` (review R-31to32, judgment call a) |
 | 38 | [ ] | atn_deserializer.go | 684 | Watch: `verifyATN` is one Go `switch` where Java uses separate `if`s, so most decision states never reach Go's `case DecisionState:` check (review R-14to21, judgment call e); expect a K entry |
 | 39 | [ ] | common_token_stream.go | 450 | |

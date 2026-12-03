@@ -1335,3 +1335,30 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Change: Drives `BaseLexer` with a simulator double (`FakeLexerSim`, one character per match; a space skips, `+` asks for more, `e` sets an empty text, `#` and a tab return a `LexerNoViableAltException`) and checks: the tokens' text, positions and types, the skipped space, `more`, the error report (escaped text, line and column, through a recording listener) and the recovery through the simulator (D145, D147), the EOF token (twice), `reset` and `getAllTokens`; the empty and non-empty text overrides and `getText`; the mode passed to the simulator, `pushMode`/`popMode`, the empty-stack panic (K93) and `reset` of the modes; `getErrorDisplay`, `getCharErrorDisplay`, `getSourceName` (K23), `recover` with each kind of exception and at EOF (K94), `setInputStream`, and the panic without input (K92). `tests/errors_test.bal` builds its lexer exceptions with a real `BaseLexer`, and `TestRecognizer` is now only a `Recognizer`.
 - Reason: the Lexer stub is replaced, and D145 to D147 depart from Go
 - Behaviour impact: none (not part of the built package)
+
+### D149: the lexer actions' embedded base action and distinct classes
+- Go: `runtime/Go/antlr/v4/lexer_action.go` `LexerAction`, `BaseLexerAction` and the eight action structs, their constructors and the three `INSTANCE` variables
+- Java: n/a
+- Ballerina: `runtime/Ballerina/lexer_action.bal`
+- Kind: language
+- Change: Each action's embedded `*BaseLexerAction` is a field `base`, set by its constructor to `newBaseLexerAction(...)` (as D46), with delegations for the promoted methods it doesn't override; Go's reads and writes of promoted fields (`l.actionType`, `l.isPositionDependent = true`) go through `base`. `BaseLexerAction` and the eight actions include `*LexerAction`; the object type keeps Go's unexported `getActionType`, `getIsPositionDependent` and `execute` as non-public methods. The eight action classes are `distinct`: Go's `Equals` methods test `other.(*LexerTypeAction)` and the like, and `LexerPushModeAction` and `LexerModeAction` have the same members, so a plain class would pass the other's `is` test (E41). `l == other` is `self === other`; Go's zero-argument `String()` is `toString()` (Q7); `LexerPopModeAction.execute` discards `popMode`'s result. `LexerIndexedCustomAction.lexerAction` is `LexerAction?` and is cast where Go calls it. The empty `LexerAction` stub is gone.
+- Reason: section 3.2 (Pattern 1), section 3.5 (type-tested families, nil), Q6, Q7, E41
+- Behaviour impact: none
+
+### D150: K12, K13 and K25 in the lexer actions
+- Go: `runtime/Go/antlr/v4/lexer_action.go:146-148` `(*LexerTypeAction).String`, `:401-427` `LexerIndexedCustomAction` and its constructor, `:443-452` `(*LexerIndexedCustomAction).equals`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/LexerTypeAction.java` `toString`, `LexerIndexedCustomAction.java` `isPositionDependent`, `equals`
+- Ballerina: `runtime/Ballerina/lexer_action.bal`
+- Kind: java-over-go
+- Change: `LexerTypeAction.toString` returns `type(N)` where Go returned `actionType(N)` (K25). `LexerIndexedCustomAction` leaves out Go's own `isPositionDependent` field, which hid the base's, and the constructor sets the base's field, so `getIsPositionDependent` returns true, as Java's `isPositionDependent()` (K13). Its comparison, lower-case `equals` in Go and so never called through `LexerAction.Equals` (which reached the base's action-type comparison), is the class's `'equals` (K12). Each is marked in the code.
+- Reason: K12, K13, K25 (decided 2026-11-30)
+- Behaviour impact: the indexed action now compares offset and wrapped action, and reports position dependence, as in Java; this matters for lexer DFA state equality (`LexerActionExecutor`, file 37) in grammars with actions in the middle of a rule. The type action's text appears only in debug output. Checked in D151's test.
+
+### D151: tests/lexer_action_test.bal
+- Go: n/a
+- Java: `runtime/Ballerina/experiments/ref/LexerActionCheck.java` (local only) printed the expected values
+- Ballerina: `runtime/Ballerina/tests/lexer_action_test.bal`
+- Kind: added
+- Change: For each of the nine actions, checks the action type, position dependence (K13), hash and string (K25) against Java's; `'equals` for equal and unequal fields, across classes with the same members (D149), for the singletons, and for indexed actions (K12); and that each action's `execute` changes the lexer as its Java counterpart does (on a `BaseLexer` with `tests/lexer_test.bal`'s simulator double), with the custom action reaching the base lexer's `action` panic (K88) and the base action's `Not implemented`.
+- Reason: D149 and D150 depart from Go
+- Behaviour impact: none (not part of the built package)
