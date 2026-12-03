@@ -2,15 +2,6 @@
 // step 6). Each stub is marked // STUB(<go file>) and is deleted when that file is ported.
 // A stub must never be reached by a passing test.
 
-// STUB(recognizer.go)
-// Parameter names from Java's Recognizer; recognizer.go decides them.
-public type Recognizer object {
-    public function sempred(RuleContext? _localctx, int ruleIndex, int actionIndex) returns boolean;
-    public function precpred(RuleContext? localctx, int precedence) returns boolean;
-    public function getState() returns int;
-    public function getATN() returns ATN?;
-};
-
 // STUB(parser.go)
 // getInterpreter returns the object type, not the class ParserATNSimulator (E40).
 public type Parser object {

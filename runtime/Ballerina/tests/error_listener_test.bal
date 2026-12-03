@@ -43,42 +43,66 @@ class RecordingListener {
     }
 }
 
-// TestRecognizer and TestParser implement the stubs of Recognizer and Parser in stubs.bal
-// (TestRecognizer is also a Lexer, whose stub only includes Recognizer); update them when
-// recognizer.go, lexer.go and parser.go (files 34, 35 and 43) replace those stubs.
+// TestRecognizer and TestParser implement Recognizer by delegating to a BaseRecognizer,
+// and the stubs of Lexer and Parser in stubs.bal (TestRecognizer is also a Lexer); update
+// them when lexer.go and parser.go (files 35 and 43) replace those stubs.
 // tests/errors_test.bal uses them too.
 class TestRecognizer {
-    *Recognizer;
+    *Lexer;
 
-    int state = -1;
+    BaseRecognizer base = new;
     ATN? atn = ();
 
-    public function sempred(RuleContext? _localctx, int ruleIndex, int actionIndex) returns boolean => true;
+    function init() {
+        self.base = newBaseRecognizer();
+    }
 
-    public function precpred(RuleContext? localctx, int precedence) returns boolean => true;
-
-    public function getState() returns int => self.state;
-
+    public function getLiteralNames() returns string[]? => self.base.getLiteralNames();
+    public function getSymbolicNames() returns string[]? => self.base.getSymbolicNames();
+    public function getRuleNames() returns string[]? => self.base.getRuleNames();
+    public function sempred(RuleContext? _localctx, int ruleIndex, int actionIndex) returns boolean => self.base.sempred(_localctx, ruleIndex, actionIndex);
+    public function precpred(RuleContext? localctx, int precedence) returns boolean => self.base.precpred(localctx, precedence);
+    public function getState() returns int => self.base.getState();
+    public function setState(int v) => self.base.setState(v);
+    public function action(RuleContext? _localctx, int ruleIndex, int actionIndex) => self.base.action(_localctx, ruleIndex, actionIndex);
+    public function addErrorListener(ErrorListener 'listener) => self.base.addErrorListener('listener);
+    public function removeErrorListeners() => self.base.removeErrorListeners();
     public function getATN() returns ATN? => self.atn;
+    public function getErrorListenerDispatch() returns ErrorListener => self.base.getErrorListenerDispatch();
+    public function hasError() returns boolean => self.base.hasError();
+    public function getError() returns RecognitionException? => self.base.getError();
+    public function setError(RecognitionException? err) => self.base.setError(err);
 }
 
 class TestParser {
     *Parser;
 
-    int state = -1;
+    BaseRecognizer base = new;
     ATN? atn = ();
     IATNSimulator? interpreter = ();
     ParserRuleContext? ctx = ();
     IntStream? input = ();
     Token? currentToken = ();
 
-    public function sempred(RuleContext? _localctx, int ruleIndex, int actionIndex) returns boolean => true;
+    function init() {
+        self.base = newBaseRecognizer();
+    }
 
-    public function precpred(RuleContext? localctx, int precedence) returns boolean => true;
-
-    public function getState() returns int => self.state;
-
+    public function getLiteralNames() returns string[]? => self.base.getLiteralNames();
+    public function getSymbolicNames() returns string[]? => self.base.getSymbolicNames();
+    public function getRuleNames() returns string[]? => self.base.getRuleNames();
+    public function sempred(RuleContext? _localctx, int ruleIndex, int actionIndex) returns boolean => self.base.sempred(_localctx, ruleIndex, actionIndex);
+    public function precpred(RuleContext? localctx, int precedence) returns boolean => self.base.precpred(localctx, precedence);
+    public function getState() returns int => self.base.getState();
+    public function setState(int v) => self.base.setState(v);
+    public function action(RuleContext? _localctx, int ruleIndex, int actionIndex) => self.base.action(_localctx, ruleIndex, actionIndex);
+    public function addErrorListener(ErrorListener 'listener) => self.base.addErrorListener('listener);
+    public function removeErrorListeners() => self.base.removeErrorListeners();
     public function getATN() returns ATN? => self.atn;
+    public function getErrorListenerDispatch() returns ErrorListener => self.base.getErrorListenerDispatch();
+    public function hasError() returns boolean => self.base.hasError();
+    public function getError() returns RecognitionException? => self.base.getError();
+    public function setError(RecognitionException? err) => self.base.setError(err);
 
     public function getInterpreter() returns IATNSimulator? => self.interpreter;
 

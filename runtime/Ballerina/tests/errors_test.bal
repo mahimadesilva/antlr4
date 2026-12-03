@@ -99,7 +99,7 @@ function baseRecognitionExceptionMatchesJava() {
     BaseParserRuleContext ctx = newBaseParserRuleContext((), -1);
     TestParser parser = errorsParser(atn, tokens, ctx, textToken(5, "cur"));
 
-    parser.state = 0;
+    parser.setState(0);
     BaseRecognitionException base = newBaseRecognitionException("msg", parser, tokens, ctx);
     test:assertEquals(base.getMessage(), "msg");
     test:assertEquals(base.offendingState, 0);
@@ -118,7 +118,7 @@ function baseRecognitionExceptionMatchesJava() {
 function lexerNoViableAltExceptionMatchesJava() {
     InputStream chars = newInputStream("a\tb\u{1F600}");
     TestRecognizer lexer = new;
-    lexer.state = 4;
+    lexer.setState(4);
     ATNConfigSet configs = newATNConfigSet(true);
     // K25: Java's format, with the symbol escaped
     map<string> expected = {"0": "LexerNoViableAltException('a')", "1": "LexerNoViableAltException('\\t')",
@@ -151,7 +151,7 @@ function noViableAltExceptionMatchesJava() {
     ATNConfigSet configs = newATNConfigSet(true);
 
     // Go.stg's NewNoViableAltException(p, nil, nil, nil, nil, nil), Java's NoViableAltException(parser)
-    parser.state = 1;
+    parser.setState(1);
     NoViableAltException nv1 = newNoViableAltException(parser, (), (), (), (), ());
     // K14: Go's GetOffendingToken() returned nil
     test:assertEquals(tokenText(nv1.getOffendingToken()), "cur");
@@ -177,7 +177,7 @@ function inputMisMatchExceptionMatchesJava() {
     BaseParserRuleContext ctx2 = newBaseParserRuleContext(ctx, 1);
     TestParser parser = errorsParser(atn, tokens, ctx, textToken(5, "cur"));
 
-    parser.state = 0;
+    parser.setState(0);
     InputMisMatchException im1 = newInputMisMatchException(parser);
     test:assertEquals(tokenText(im1.getOffendingToken()), "cur");
     test:assertTrue(im1.base.ctx === ctx);
@@ -200,7 +200,7 @@ function failedPredicateExceptionMatchesJava() {
     BaseParserRuleContext ctx = newBaseParserRuleContext((), -1);
     TestParser parser = errorsParser(atn, tokens, ctx, textToken(5, "cur"));
 
-    parser.state = 1;
+    parser.setState(1);
     // Go.stg passes "" where Java.stg passes no message (K85)
     FailedPredicateException fp1 = newFailedPredicateException(parser, "p", "");
     test:assertEquals(fp1.getMessage(), "failed predicate: {p}?");
@@ -215,7 +215,7 @@ function failedPredicateExceptionMatchesJava() {
     FailedPredicateException fp2 = newFailedPredicateException(parser, "p", "custom");
     test:assertEquals(fp2.getMessage(), "custom");
 
-    parser.state = 2;
+    parser.setState(2);
     FailedPredicateException fp3 = newFailedPredicateException(parser, "q", "");
     test:assertEquals(fp3.ruleIndex, 0);
     test:assertEquals(fp3.predicateIndex, 0);
@@ -240,7 +240,7 @@ function exceptionClassesAreDistinct() {
     TestTokenStream tokens = new;
     BaseParserRuleContext ctx = newBaseParserRuleContext((), -1);
     TestParser parser = errorsParser(atn, tokens, ctx, textToken(5, "cur"));
-    parser.state = 1;
+    parser.setState(1);
 
     any[] all = [
         newLexerNoViableAltException((), newInputStream("a"), 0, ()),
