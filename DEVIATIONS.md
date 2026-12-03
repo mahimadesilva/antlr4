@@ -1534,3 +1534,93 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Change: The field that stands for Go's embedded `*BaseRecognizer` (D144) is `public`, so generated code can set `base.base.ruleNames`, `literalNames`, `symbolicNames` and `grammarFileName` as `Go.stg:1563-1566` sets the promoted fields (Q2, constraint 5). Go's embedded field is exported because its type name is.
 - Reason: Q2 for the generated lexer (decided 2026-12-03, option (a))
 - Behaviour impact: none
+
+### D171: `BallerinaTarget`: names, reserved words and file names
+- Go: `tool/src/org/antlr/v4/codegen/target/GoTarget.java`
+- Java: `tool/src/org/antlr/v4/codegen/target/JavaTarget.java`
+- Ballerina: `tool/src/org/antlr/v4/codegen/target/BallerinaTarget.java`
+- Kind: language
+- Change: The reserved words are the 97 words the Ballerina 2201.14.2 compiler rejects as a local, a field and a method name (E51), escaped with `Target`'s trailing `_`; Go's list adds Go's keywords and predeclared names, its `RuleContext` method names, `rule`, `parserRule`, `action`, `start`, `stop`, `exception`, `sempred`, `precpred` and `addErrorListener`, which guard generated parser code (Q22's open part, phase 3b). Lexer constants carry the lexer's name as a prefix (`ModesTAG`), so a reserved mode or channel name only gains the `_` (`Modesmatch_`, `Modeserror_`). The file names are `Target`'s defaults, `<Grammar>.bal` for a lexer grammar and `<Grammar>Lexer.bal` / `<Grammar>Parser.bal` for a combined one, where Go writes `<grammar>_lexer.go`; and there is no `gofmt` step.
+- Reason: Q22 (decided 2026-12-03, option (a)), Q12, E51
+- Behaviour impact: none at run time; the generated names differ from Go's
+
+### D172: `BallerinaTarget`: string escapes
+- Go: `UnicodeEscapes.java:24-29` (Go's `\u%04X` / `\U%08X`), `Target.java:165-323` (inherited by `GoTarget`)
+- Java: the same `Target` methods, `UnicodeEscapes`' default case
+- Ballerina: `BallerinaTarget.getTargetCharValueEscape`, `appendUnicodeEscapedCodePoint`, `getTargetStringLiteralFromString`, `getTargetStringLiteralFromANTLRStringLiteral`
+- Kind: language
+- Change: Generated string literals use only `\t`, `\n`, `\r`, `\"`, `\\` and `\u{X}` (E15): `\b` and `\f` in a grammar literal become `\u{8}` and `\u{C}`, other control characters, backslashes outside escapes and characters from U+007F up `\u{X}`, and a surrogate code point, which a Ballerina string can't hold, U+FFFD. A single quote is not escaped. `getTargetStringLiteralFromString` passes the code point to the escape (`Target.java:181` passes its index, Q13). An escaped double quote in a grammar literal stays escaped (`Target` would write a bare `"`). Literal names (`escapeSpecial`), whose value is itself the escaped text, keep Java's and Go's text: `\\u00E9` and Go's `\\U0001F600`, so the names read `'\u00E9'` and `'\U0001F600'` as in Go (K112); `\b` and `\f` stay `\\b`, `\\f`. `Target.java`, `UnicodeEscapes.java` and other targets are unchanged.
+- Reason: Q13, E15, K112
+- Behaviour impact: none; the phase 3a checks' `Esc` lexer (`experiments/phase3a_checks`) gives Java's literal names and tokens, except the name of the non-BMP literal (K112)
+
+### D173: `BallerinaTarget`: the `uncap` format and 64-bit words
+- Go: n/a (`Go.stg` uses `format="cap"` for Go's exported names, and writes a bitset word as Go's signed literal)
+- Java: n/a
+- Ballerina: `BallerinaTarget.loadTemplates`, `BallerinaStringRenderer`, `BallerinaLongRenderer`
+- Kind: added
+- Change: The string renderer gains a format `uncap` (first letter lower-cased), for Go's exported names that the naming rule lower-cases (`<Grammar>Init` becomes `dLexerInit` for a lexer named `DLexer`). A `long` (an inline bitset word, `TestSetInline.Bitset.getCalculated`) with bit 63 set renders as `int:MIN_VALUE` or `(int:MIN_VALUE | n)`, never as the negative literal, which Ballerina rejects (E17, section 3.8).
+- Reason: section 2 (names), section 3.8, E17
+- Behaviour impact: none
+
+### D174: the lexer file's imports and header
+- Go: `Go.stg:1450-1483` `LexerFile`
+- Java: `Java.stg:926-942` `LexerFile`
+- Ballerina: `Ballerina.stg` `LexerFile`
+- Kind: language
+- Change: No package clause (a Ballerina module is its folder, so `-package` has no effect), and no `fmt`, `sync` and `unicode` imports with their `var _ = ...` uses: an unused import is an error (E21), and the file needs only `import antlr/antlr4 as antlr;` (Q1). The grammar's `@includes` go before that import and its `@header` right after it, so a header may hold more imports (Ballerina wants all imports before other declarations); an action that prints needs `@header { import ballerina/io; }` (E51).
+- Reason: E21, Q1
+- Behaviour impact: none
+
+### D175: the generated lexer class (Q2)
+- Go: `Go.stg:1485-1495, 1554-1570` `Lexer` (the struct and `New<Lexer>`), `:292-347` `dumpActions`, `:352-381` `RuleActionFunction`, `RuleSempredFunction`
+- Java: `Java.stg:944-1009` `Lexer`
+- Ballerina: `Ballerina.stg` `Lexer`, `lexerDelegations`, `dumpActions`, `RuleActionFunction`, `RuleSempredFunction`
+- Kind: language
+- Change: The struct embedding `*antlr.BaseLexer` is a class that includes `*antlr:Lexer` and holds `public antlr:BaseLexer base = new`, which `new<Lexer>` replaces with `antlr:newBaseLexer(input)` (a field default can't call it, E43); the 30 `Lexer` methods it doesn't override are one-line delegations to `base`, and `action` and `sempred` are overridden only when the grammar has actions or predicates, as Go defines them. `new<Lexer>` sets `l.base.virt = l`, which `Go.stg` doesn't (Go's `Virt` stays the `BaseLexer`), so `BaseLexer`'s calls through `virt` reach the generated lexer, as Java's virtual calls do; it passes `l` to `antlr:newLexerATNSimulator` as Go passes `l`, and sets the rule, literal and symbolic names and the grammar file name on `l.base.base` (D170). Go's methods outside the struct (`Action`, `Sempred`, `<Rule>_Action`, `<Rule>_Sempred`) are inside the class, before the module-level declarations that Go writes first. `<Rule>_Action` and `<Rule>_Sempred` drop Go's `format="cap"`, which only exported them (lexer rule names start upper-case anyway, and Java's are private), and both are non-public; the dispatch calls them by the same name, where Go calls `<f.name>_Action` but defines `<r.escapedName; format="cap">_Action`. `New<Lexer>` is `new<Lexer>`, `<Lexer>Init` is `<lexer>Init` (D173), and the receivers `l` and `p` are `self`. `channelNames` and `modeNames` stay non-public fields (K111). Go's `superClass` option is kept as Go has it (the field's type), which, as in Go, doesn't build with `newBaseLexer`.
+- Reason: Q2 for the generated lexer (decided 2026-12-03, option (a)), section 2, E43
+- Behaviour impact: a lexer method that user code adds can't override `BaseLexer`'s; with `virt` set, `nextToken` calls the generated `emit`, which delegates to `BaseLexer.emit`, so the tokens are Go's (E51)
+
+### D176: the lexer's static data
+- Go: `Go.stg:1497-1552` `<Grammar>LexerStaticData`, `<grammar>LexerInit`, `<Lexer>Init`
+- Java: `Java.stg:944-1041` (static fields and the static initializer)
+- Ballerina: `Ballerina.stg` `Lexer`, `SerializedATN`
+- Kind: language
+- Change: Go's package-level variable of an anonymous struct type is a public module variable of an inline closed record type with Go's zero values as field defaults; the exported fields lower-case their first letter, and the name lists that Go leaves nil when the grammar has none are `string[]?` with `()`, as `BaseRecognizer`'s are. Go's `sync.Once` is a `boolean once`, tested and set under `lock` (section 3.6), after the initializer returns. `staticData := &...` is `var staticData = ...` (records are reference values). Lists have no trailing comma; the serialized ATN is an `int[]` literal (Go's `[]int32`). `make([]*antlr.DFA, n)` filled by index is an empty `antlr:DFA[]` filled with `push`, in the same order (section 3.5).
+- Reason: section 3.6, section 3.5, E33
+- Behaviour impact: none
+
+### D177: the action and predicate dispatch
+- Go: `Go.stg:295-311, 323-341, 353-363, 370-380`
+- Java: `Java.stg:369-394, 406-429`
+- Ballerina: `Ballerina.stg` `dumpActions`, `RuleActionFunction`, `RuleSempredFunction`
+- Kind: language
+- Change: Each `switch` is a `match` statement with one arm per case and `_` for `default`; `panic("..." + fmt.Sprint(i))` is `panic error("..." + i.toString())`; the predicate's `return <expr>` gains `;`. A `break` in user action code would leave the `match` arm's enclosing loop, as section 3.7 warns; the dispatch has none. The defaults panic as Go's do (K110). The parser branch (a context cast for parser rules), which `Go.stg` never uses because only `Lexer` calls `dumpActions`, is ported as an optional local and a cast.
+- Reason: section 3.7, K110
+- Behaviour impact: none
+
+### D178: the lexer constants
+- Go: `Go.stg:1571-1606`
+- Java: `Java.stg:951-961`
+- Ballerina: `Ballerina.stg` `Lexer`
+- Kind: language
+- Change: Each grouped `const ( ... )` is one `public const int` per name, in the same order, with Go's comments; the modes' `iota + 1` is the explicit value, `<i>` over the modes after the default one (section 2, section 3.8).
+- Reason: section 2 (grouped constants, `iota`), section 3.8
+- Behaviour impact: none
+
+### D179: lexer commands, bitset tests and parser placeholders
+- Go: `Go.stg:901-907` (the `Lexer*Command` templates), `:762-790` (`TestSetInline` and its helpers), and the parser, listener and visitor templates
+- Java: `Java.stg:732-739`, `:650-678`
+- Ballerina: `Ballerina.stg`
+- Kind: language
+- Change: The lexer commands, which the tool uses only when it can't turn a command into a lexer action (an unresolved name, after reporting an error), are Ballerina statements on `self`: `self.skip();`, `self.setType(<arg>);`, and `_ = self.popMode();`, since a value can't be dropped silently; Go writes `p.Skip()` and the like, which don't compile in a Go lexer either. `TestSetInline` uses `~0x3f` for Go's `^0x3f`, plain `1 << x` for `int64(1) << x`, and D173's word renderer. The parser, listener and visitor templates (listed in PORT_ORDER.md, phase 3b) keep Go's names and parameters, which the tool fills, and render `BALLERINA_TARGET_TEMPLATE_NOT_PORTED_<template>`; the file templates write a header, a comment and a declaration using that symbol, so a generated parser, listener or visitor fails to compile with `undefined symbol`. `GoTypeMap` and Go's `initValue`, which names a `javaTypeInitMap` that `Go.stg` doesn't define, are left to phase 3b.
+- Reason: E17, section 3.8; phase 3a's scope
+- Behaviour impact: none for lexers; parsers can't be generated yet
+
+### D180: a long serialized ATN is split into string segments
+- Go: `Go.stg:1615-1619` `SerializedATN` (one `[]int32` literal)
+- Java: `Java.stg:1011-1038` `SerializedJavaATN`, `SerializedJavaATN.java` (string segments of `JavaTarget.getSerializedATNSegmentLimit`)
+- Ballerina: `BallerinaTarget.getSerializedATNSegmentLimit`, `SerializedATNAdaptor`; `Ballerina.stg` `Lexer`, `SerializedATNSegments`
+- Kind: language
+- Change: An ATN of at most 5000 ints is one `int[]` literal, as in Go. A longer one is split into segments of 5000 ints, each a string of decimal ints returned by a function `<grammar>LexerSerializedATNSegment<i>`; `<grammar>LexerSerializedATN()` decodes them with `<grammar>LexerSerializedATNDecode` (``re `,`.split`` and `int:fromString`) and joins them, and `<grammar>LexerInit` assigns its result. The tool's `SerializedATN` model has no segments (only `SerializedJavaATN` has), so `BallerinaTarget` registers a model adaptor that adds a `segments` property; the model class is unchanged.
+- Reason: E54: a large ATN as `int[]` literals overflows the class file's constant pool (`file is too large`), whether in one literal or in segments
+- Behaviour impact: none; the `AtnStatesSizeMoreThan65535` lexer (669k ints) builds in about 6 s and prints Java's tokens. Decoding adds about 0.5 s to the first `new<Lexer>` for that size; ATNs of at most 5000 ints are unchanged
