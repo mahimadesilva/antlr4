@@ -43,22 +43,61 @@ class RecordingListener {
     }
 }
 
-// TestRecognizer, TestParser and TestException implement the stubs of Recognizer, Parser
-// and RecognitionException in stubs.bal; update them when errors.go, recognizer.go and
-// parser.go (files 33, 34 and 43) replace those stubs.
+// TestRecognizer and TestParser implement the stubs of Recognizer and Parser in stubs.bal
+// (TestRecognizer is also a Lexer, whose stub only includes Recognizer); update them when
+// recognizer.go, lexer.go and parser.go (files 34, 35 and 43) replace those stubs.
+// tests/errors_test.bal uses them too.
 class TestRecognizer {
     *Recognizer;
+
+    int state = -1;
+    ATN? atn = ();
 
     public function sempred(RuleContext? _localctx, int ruleIndex, int actionIndex) returns boolean => true;
 
     public function precpred(RuleContext? localctx, int precedence) returns boolean => true;
+
+    public function getState() returns int => self.state;
+
+    public function getATN() returns ATN? => self.atn;
 }
 
 class TestParser {
+    *Parser;
+
+    int state = -1;
+    ATN? atn = ();
+    IATNSimulator? interpreter = ();
+    ParserRuleContext? ctx = ();
+    IntStream? input = ();
+    Token? currentToken = ();
+
+    public function sempred(RuleContext? _localctx, int ruleIndex, int actionIndex) returns boolean => true;
+
+    public function precpred(RuleContext? localctx, int precedence) returns boolean => true;
+
+    public function getState() returns int => self.state;
+
+    public function getATN() returns ATN? => self.atn;
+
+    public function getInterpreter() returns IATNSimulator? => self.interpreter;
+
+    public function getParserRuleContext() returns ParserRuleContext? => self.ctx;
+
+    public function getInputStream() returns IntStream? => self.input;
+
+    public function getCurrentToken() returns Token? => self.currentToken;
 }
 
+// A RecognitionException that only the listeners see.
 class TestException {
     *RecognitionException;
+
+    public function getOffendingToken() returns Token? => ();
+
+    public function getMessage() returns string => "test";
+
+    public function getInputStream() returns IntStream? => ();
 }
 
 // What io:fprintln received while captureFprintln is on.

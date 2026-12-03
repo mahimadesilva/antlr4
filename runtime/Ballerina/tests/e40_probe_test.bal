@@ -16,6 +16,8 @@ function e40ClassesKeepTheirObjectTypes() {
     RuleStopState stopState = newRuleStopState();
     TerminalNodeImpl terminal = newTerminalNodeImpl(());
     ErrorNodeImpl errorNode = newErrorNodeImpl(());
+    BaseRecognitionException baseErr = newBaseRecognitionException("", (), (), ());
+    LexerNoViableAltException lexErr = newLexerNoViableAltException((), newInputStream("a"), 0, set);
 
     // Static subtyping: these lines don't compile once E40 strikes.
     Collectable c1 = pc;
@@ -26,6 +28,8 @@ function e40ClassesKeepTheirObjectTypes() {
     ATNState s2 = stopState;
     TerminalNode t1 = terminal;
     ErrorNode t2 = errorNode;
+    RecognitionException r1 = baseErr;
+    RecognitionException r2 = lexErr;
 
     // Dynamic subtyping.
     any[] values = [c1, c2, c3, c4];
@@ -40,4 +44,8 @@ function e40ClassesKeepTheirObjectTypes() {
     test:assertTrue(a2 is ATNState);
     test:assertTrue(a3 is TerminalNode);
     test:assertTrue(a4 is ErrorNode);
+    any a5 = r1;
+    any a6 = r2;
+    test:assertTrue(a5 is RecognitionException);
+    test:assertTrue(a6 is RecognitionException);
 }

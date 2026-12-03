@@ -7,14 +7,24 @@
 public type Recognizer object {
     public function sempred(RuleContext? _localctx, int ruleIndex, int actionIndex) returns boolean;
     public function precpred(RuleContext? localctx, int precedence) returns boolean;
-};
-
-// STUB(errors.go)
-public type RecognitionException object {
+    public function getState() returns int;
+    public function getATN() returns ATN?;
 };
 
 // STUB(parser.go)
+// getInterpreter returns the object type, not the class ParserATNSimulator (E40).
 public type Parser object {
+    *Recognizer;
+
+    public function getInterpreter() returns IATNSimulator?;
+    public function getParserRuleContext() returns ParserRuleContext?;
+    public function getInputStream() returns IntStream?;
+    public function getCurrentToken() returns Token?;
+};
+
+// STUB(lexer.go)
+public type Lexer object {
+    *Recognizer;
 };
 
 // STUB(trees.go)
