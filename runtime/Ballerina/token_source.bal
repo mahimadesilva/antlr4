@@ -10,6 +10,6 @@ public type TokenSource object {
     public function getCharPositionInLine() returns int;
     public function getInputStream() returns CharStream?;
     public function getSourceName() returns string;
-    function setTokenFactory(TokenFactory factory);
+    public function setTokenFactory(TokenFactory factory);
     public function getTokenFactory() returns TokenFactory;
 };

@@ -15,7 +15,7 @@ class FakeLexerSim {
     string[] modes = [];
     boolean failAtEOF = false;
 
-    function reset() {
+    public function reset() {
         self.resets += 1;
         self.line = 1;
         self.col = 0;

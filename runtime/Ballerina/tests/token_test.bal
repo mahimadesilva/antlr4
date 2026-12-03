@@ -73,7 +73,7 @@ class FakeTokenSource {
     public function getCharPositionInLine() returns int => 7;
     public function getInputStream() returns CharStream? => self.input;
     public function getSourceName() returns string => "fake";
-    function setTokenFactory(TokenFactory factory) {
+    public function setTokenFactory(TokenFactory factory) {
     }
     public function getTokenFactory() returns TokenFactory => CommonTokenFactoryDEFAULT;
 }

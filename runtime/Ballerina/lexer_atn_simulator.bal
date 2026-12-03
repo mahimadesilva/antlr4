@@ -14,7 +14,7 @@ public int LexerATNSimulatorMatchCalls = 0;
 public type ILexerATNSimulator object {
     *IATNSimulator;
 
-    function reset();
+    public function reset();
     public function 'match(CharStream input, int mode) returns int|RecognitionException;
     public function getCharPositionInLine() returns int;
     public function getLine() returns int;
@@ -83,7 +83,7 @@ public class LexerATNSimulator {
         return predict2;
     }
 
-    function reset() {
+    public function reset() {
         (<SimState>self.prevAccept).reset();
         self.startIndex = -1;
         self.line = 1;

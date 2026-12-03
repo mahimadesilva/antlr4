@@ -26,7 +26,7 @@ public type Lexer object {
 public class BaseLexer {
     *Lexer;
 
-    BaseRecognizer base = new;
+    public BaseRecognizer base = new;
 
     public ILexerATNSimulator? interpreter = ();
     public int tokenStartCharIndex = 0;
@@ -111,7 +111,7 @@ public class BaseLexer {
         return <TokenFactory>self.factory;
     }
 
-    function setTokenFactory(TokenFactory f) {
+    public function setTokenFactory(TokenFactory f) {
         self.factory = f;
     }
 
