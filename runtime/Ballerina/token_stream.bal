@@ -4,6 +4,16 @@
 
 public type TokenStream object {
     *IntStream;
+    // IntStream's methods, declared again so that other modules can call them through this
+    // type once the package's compiled BIR is cached (E52, PORTING.md section 3.2).
+    public function consume();
+    public function LA(int i) returns int;
+    public function mark() returns int;
+    public function release(int marker);
+    public function index() returns int;
+    public function seek(int index);
+    public function size() returns int;
+    public function getSourceName() returns string;
 
     public function LT(int k) returns Token?;
     public function reset();
