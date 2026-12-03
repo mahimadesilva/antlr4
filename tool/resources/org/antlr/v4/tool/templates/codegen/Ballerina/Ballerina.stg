@@ -1,0 +1,597 @@
+/*
+ * Ballerina target templates, ported from Go.stg (Go is the structural template, Java.stg
+ * the semantic reference). Phase 3a: the lexer templates. The parser, listener and visitor
+ * templates are placeholders until phase 3b: they keep Go.stg's names and parameters, which
+ * the tool needs, and a generated file that uses one fails to compile with an undefined
+ * symbol named BALLERINA_TARGET_TEMPLATE_NOT_PORTED_<template>.
+ */
+
+notPorted(template) ::= "BALLERINA_TARGET_TEMPLATE_NOT_PORTED_<template>"
+
+notPortedFile(template) ::= <<
+// The Ballerina target can't generate parsers, listeners or visitors yet: the template
+// <template> is a placeholder, and the next line fails to compile on purpose.
+final int notPorted = <notPorted(template)>;
+>>
+
+fileHeader(grammarFileName, ANTLRVersion) ::= <<
+// Code generated from <grammarFileName> by ANTLR <ANTLRVersion>. DO NOT EDIT.
+>>
+
+ParserFile(file, parser, namedActions, contextSuperClass) ::= <<
+<fileHeader(file.grammarFileName, file.ANTLRVersion)>
+
+<notPortedFile("ParserFile")>
+
+>>
+
+ListenerFile(file, header, namedActions) ::= <<
+<fileHeader(file.grammarFileName, file.ANTLRVersion)>
+
+<notPortedFile("ListenerFile")>
+
+>>
+
+BaseListenerFile(file, header, namedActions) ::= <<
+<fileHeader(file.grammarFileName, file.ANTLRVersion)>
+
+<notPortedFile("BaseListenerFile")>
+
+>>
+
+VisitorFile(file, header, namedActions) ::= <<
+<fileHeader(file.grammarFileName, file.ANTLRVersion)>
+
+<notPortedFile("VisitorFile")>
+
+>>
+
+BaseVisitorFile(file, header, namedActions) ::= <<
+<fileHeader(file.grammarFileName, file.ANTLRVersion)>
+
+<notPortedFile("BaseVisitorFile")>
+
+>>
+
+Parser(parser, funcs, atn, sempredFuncs, superClass) ::= "<notPorted(\"Parser\")>"
+
+// Inside the recognizer class: Go's methods with a receiver are class methods here.
+dumpActions(recog, argFuncs, actionFuncs, sempredFuncs) ::= <<
+<if(actionFuncs)>
+
+public function action(antlr:RuleContext? localctx, int ruleIndex, int actionIndex) {
+	match ruleIndex {
+		<if(recog.actionFuncs.values)>
+		<recog.actionFuncs.values:{f | <f.ruleIndex> => {
+	<if(f.factory.grammar.lexer)>
+	self.<f.name>_Action(localctx, actionIndex);
+	<else>
+	<f.ctxType>? t = ();
+	if localctx !is () { t = \<<f.ctxType>\>localctx; \}
+	self.<f.name>_Action(t, actionIndex);
+	<endif>
+\}}; separator="\n\n">
+
+		<endif>
+		_ => {
+			panic error("No registered action for: " + ruleIndex.toString());
+		}
+	}
+}
+<if(actionFuncs.values)>
+
+<actionFuncs.values; separator="\n">
+<endif>
+<endif>
+<if(actionFuncs && sempredFuncs)>
+
+
+<endif>
+<if(sempredFuncs)>
+public function sempred(antlr:RuleContext? localctx, int ruleIndex, int predIndex) returns boolean {
+	match ruleIndex {
+		<if(recog.sempredFuncs.values)>
+		<recog.sempredFuncs.values:{f | <f.ruleIndex> => {
+	<if(f.factory.grammar.lexer)>
+	return self.<f.name>_Sempred(localctx, predIndex);
+	<else>
+	<f.ctxType>? t = ();
+	if localctx !is () { t = \<<f.ctxType>\>localctx; \}
+	return self.<f.name>_Sempred(t, predIndex);
+	<endif>
+\}}; separator="\n\n">
+
+
+		<endif>
+		_ => {
+			panic error("No registered predicate for: " + ruleIndex.toString());
+		}
+	}
+}
+<if(sempredFuncs.values)>
+
+<sempredFuncs.values; separator="\n\n">
+<endif>
+<endif>
+>>
+
+/* This generates a private method since the actionIndex is generated, making an
+ * overriding implementation impossible to maintain.
+ */
+RuleActionFunction(r, actions) ::= <<
+function <r.escapedName>_Action(<if(r.factory.grammar.lexer)>antlr:RuleContext?<else><r.ctxType>?<endif> localctx, int actionIndex) {
+	match actionIndex {
+		<if(actions)>
+		<actions:{index | <index> => {
+	<actions.(index)>
+\}}; separator="\n\n">
+
+		<endif>
+		_ => {
+			panic error("No registered action for: " + actionIndex.toString());
+		}
+	}
+}
+>>
+
+/* This generates a private method since the predIndex is generated, making an
+ * overriding implementation impossible to maintain.
+ */
+RuleSempredFunction(r, actions) ::= <<
+function <r.escapedName>_Sempred(antlr:RuleContext? localctx, int predIndex) returns boolean {
+	match predIndex {
+		<if(actions)>
+		<actions:{index | <index> => {
+	return <actions.(index)>;
+\}}; separator="\n\n">
+
+		<endif>
+		_ => {<! TODO: Should this return true like C#/Java? !>
+			panic error("No predicate with index: " + predIndex.toString());
+		}
+	}
+}
+>>
+
+RuleFunction(currentRule, args, code, locals, ruleCtx, altLabelCtxs, namedActions, finallyAction, postamble, exceptions) ::= "<notPorted(\"RuleFunction\")>"
+
+LeftRecursiveRuleFunction(currentRule, args, code, locals, ruleCtx, altLabelCtxs, namedActions, finallyAction, postamble) ::= "<notPorted(\"LeftRecursiveRuleFunction\")>"
+
+CodeBlockForOuterMostAlt(currentOuterMostAltCodeBlock, locals, preamble, ops) ::= "<notPorted(\"CodeBlockForOuterMostAlt\")>"
+
+CodeBlockForAlt(currentAltCodeBlock, locals, preamble, ops) ::= "<notPorted(\"CodeBlockForAlt\")>"
+
+LL1AltBlock(choice, preamble, alts, error) ::= "<notPorted(\"LL1AltBlock\")>"
+
+LL1OptionalBlock(choice, alts, error) ::= "<notPorted(\"LL1OptionalBlock\")>"
+
+LL1OptionalBlockSingleAlt(choice, expr, alts, preamble, error, followExpr) ::= "<notPorted(\"LL1OptionalBlockSingleAlt\")>"
+
+LL1StarBlockSingleAlt(choice, loopExpr, alts, preamble, iteration) ::= "<notPorted(\"LL1StarBlockSingleAlt\")>"
+
+LL1PlusBlockSingleAlt(choice, loopExpr, alts, preamble, iteration) ::= "<notPorted(\"LL1PlusBlockSingleAlt\")>"
+
+// LL(*) stuff
+
+AltBlock(choice, preamble, alts, error) ::= "<notPorted(\"AltBlock\")>"
+
+OptionalBlock(choice, alts, error) ::= "<notPorted(\"OptionalBlock\")>"
+
+StarBlock(choice, alts, Sync, iteration) ::= "<notPorted(\"StarBlock\")>"
+
+PlusBlock(choice, alts, error) ::= "<notPorted(\"PlusBlock\")>"
+
+Sync(s) ::= "<notPorted(\"Sync\")>"
+
+ThrowNoViableAlt(t) ::= "<notPorted(\"ThrowNoViableAlt\")>"
+
+TestSetInline(s) ::= <<
+<s.bitsets:{bits | <if(rest(rest(bits.tokens)))><bitsetBitfieldComparison(s, bits)><else><bitsetInlineComparison(s, bits)><endif>}; separator=" || ">
+>>
+
+// Javascript language spec - shift operators are 32 bits long max
+testShiftInRange(shiftAmount) ::= <<
+(<shiftAmount> & ~0x3f) == 0
+>>
+
+// A word with bit 63 set is rendered from int:MIN_VALUE (BallerinaTarget, E17).
+bitsetBitfieldComparison(s, bits) ::= <%
+(<testShiftInRange({<offsetShiftVar(s.varName, bits.shift)>})> && ((1 \<\< <offsetShiftVar(s.varName, bits.shift)>) & <bits.calculated>) != 0)
+%>
+
+isZero ::= [
+"0":true,
+default:false
+]
+
+offsetShiftVar(shiftAmount, offset) ::= <%
+<if(!isZero.(offset))>(<shiftAmount> - <offset>)<else><shiftAmount><endif>
+%>
+
+offsetShiftType(shiftAmount, offset) ::= <%
+<if(!isZero.(offset))>(<parser.name><shiftAmount> - <offset>)<else><parser.name><shiftAmount><endif>
+%>
+
+bitsetInlineComparison(s, bits) ::= <%
+<bits.tokens:{t | <s.varName> == <parser.name><t.name>}; separator=" || ">
+%>
+
+InvokeRule(r, argExprsChunks) ::= "<notPorted(\"InvokeRule\")>"
+
+MatchToken(m) ::= "<notPorted(\"MatchToken\")>"
+
+MatchSet(m, expr, capture) ::= "<notPorted(\"MatchSet\")>"
+
+MatchNotSet(m, expr, capture) ::= "<notPorted(\"MatchNotSet\")>"
+
+CommonSetStuff(m, expr, capture, invert) ::= "<notPorted(\"CommonSetStuff\")>"
+
+Wildcard(w) ::= "<notPorted(\"Wildcard\")>"
+
+// ACTION STUFF
+
+Action(a, foo, chunks) ::= "<chunks>"
+
+ArgAction(a, chunks) ::= "<chunks>"
+
+SemPred(p, chunks, failChunks) ::= "<notPorted(\"SemPred\")>"
+
+ExceptionClause(e, catchArg, catchAction) ::= "<notPorted(\"ExceptionClause\")>"
+
+// lexer actions are not associated with model objects
+
+LexerSkipCommand() ::= "self.skip();"
+LexerMoreCommand() ::= "self.more();"
+LexerPopModeCommand() ::= "_ = self.popMode();"
+LexerTypeCommand(arg, grammar)     ::= "self.setType(<arg>);"
+LexerChannelCommand(arg, grammar)  ::= "self.setChannel(<arg>);"
+LexerModeCommand(arg, grammar)     ::= "self.setMode(<arg>);"
+LexerPushModeCommand(arg, grammar) ::= "self.pushMode(<arg>);"
+
+ActionText(t) ::= "<t.text>"
+ActionTemplate(t) ::= "<t.st>"
+
+ArgRef(a) ::= "<notPorted(\"ArgRef\")>"
+LocalRef(a) ::= "<notPorted(\"LocalRef\")>"
+RetValueRef(a) ::= "<notPorted(\"RetValueRef\")>"
+QRetValueRef(a) ::= "<notPorted(\"QRetValueRef\")>"
+
+/** How to translate $tokenLabel */
+TokenRef(t) ::= "<notPorted(\"TokenRef\")>"
+LabelRef(t) ::= "<notPorted(\"LabelRef\")>"
+ListLabelRef(t) ::= "<notPorted(\"ListLabelRef\")>"
+
+SetAttr(s, rhsChunks) ::= "<notPorted(\"SetAttr\")>"
+
+TokenLabelType() ::= "<notPorted(\"TokenLabelType\")>"
+InputSymbolType() ::= "<notPorted(\"InputSymbolType\")>"
+
+TokenPropertyRef_text(t) ::= "<notPorted(\"TokenPropertyRef_text\")>"
+TokenPropertyRef_type(t) ::= "<notPorted(\"TokenPropertyRef_type\")>"
+TokenPropertyRef_line(t) ::= "<notPorted(\"TokenPropertyRef_line\")>"
+TokenPropertyRef_pos(t) ::= "<notPorted(\"TokenPropertyRef_pos\")>"
+TokenPropertyRef_channel(t) ::= "<notPorted(\"TokenPropertyRef_channel\")>"
+TokenPropertyRef_index(t) ::= "<notPorted(\"TokenPropertyRef_index\")>"
+TokenPropertyRef_int(t) ::= "<notPorted(\"TokenPropertyRef_int\")>"
+
+RulePropertyRef_start(r) ::= "<notPorted(\"RulePropertyRef_start\")>"
+RulePropertyRef_stop(r) ::= "<notPorted(\"RulePropertyRef_stop\")>"
+RulePropertyRef_text(r) ::= "<notPorted(\"RulePropertyRef_text\")>"
+RulePropertyRef_ctx(r) ::= "<notPorted(\"RulePropertyRef_ctx\")>"
+RulePropertyRef_parser(r) ::= "<notPorted(\"RulePropertyRef_parser\")>"
+
+ThisRulePropertyRef_start(r) ::= "<notPorted(\"ThisRulePropertyRef_start\")>"
+ThisRulePropertyRef_stop(r) ::= "<notPorted(\"ThisRulePropertyRef_stop\")>"
+ThisRulePropertyRef_text(r) ::= "<notPorted(\"ThisRulePropertyRef_text\")>"
+ThisRulePropertyRef_ctx(r) ::= "<notPorted(\"ThisRulePropertyRef_ctx\")>"
+ThisRulePropertyRef_parser(r) ::= "<notPorted(\"ThisRulePropertyRef_parser\")>"
+
+NonLocalAttrRef(s) ::= "<notPorted(\"NonLocalAttrRef\")>"
+SetNonLocalAttr(s, rhsChunks) ::= "<notPorted(\"SetNonLocalAttr\")>"
+
+AddToLabelList(a) ::= "<notPorted(\"AddToLabelList\")>"
+
+TokenDecl(t) ::= "<notPorted(\"TokenDecl\")>"
+TokenTypeDecl(t) ::= "<notPorted(\"TokenTypeDecl\")>"
+TokenListDecl(t) ::= "<notPorted(\"TokenListDecl\")>"
+
+RuleContextDecl(r) ::= "<notPorted(\"RuleContextDecl\")>"
+RuleContextListDecl(rdecl) ::= "<notPorted(\"RuleContextListDecl\")>"
+
+AttributeDecl(d) ::= "<notPorted(\"AttributeDecl\")>"
+
+ContextTokenGetterDecl(t) ::= "<notPorted(\"ContextTokenGetterDecl\")>"
+
+ContextTokenListGetterDecl(t) ::= "<notPorted(\"ContextTokenListGetterDecl\")>"
+
+ContextTokenListIndexedGetterDecl(t) ::= "<notPorted(\"ContextTokenListIndexedGetterDecl\")>"
+
+ContextRuleGetterDecl(r) ::= "<notPorted(\"ContextRuleGetterDecl\")>"
+
+ContextRuleListGetterDecl(r) ::= "<notPorted(\"ContextRuleListGetterDecl\")>"
+
+ContextRuleListIndexedGetterDecl(r) ::= "<notPorted(\"ContextRuleListIndexedGetterDecl\")>"
+
+LexerRuleContext() ::= "RuleContext"
+
+/** The rule context name is the rule followed by a suffix; e.g.,
+ *	r becomes rContext.
+ */
+RuleContextNameSuffix() ::= "Context"
+
+ImplicitTokenLabel(tokenName) ::= "_<tokenName>"
+ImplicitRuleLabel(ruleName) ::= "_<ruleName>"
+ImplicitSetLabel(id) ::= "_tset<id>"
+ListLabelName(label) ::= "<label>"
+
+CaptureNextToken(d) ::= "<notPorted(\"CaptureNextToken\")>"
+CaptureNextTokenType(d) ::= "<notPorted(\"CaptureNextTokenType\")>"
+
+StructDecl(struct, ctorAttrs, attrs, getters, dispatchMethods, interfaces, extensionMembers, signatures) ::= "<notPorted(\"StructDecl\")>"
+
+AltLabelStructDecl(struct, attrs, getters, dispatchMethods, tokenDecls, tokenTypeDecls, tokenListDecls, ruleContextDecls, ruleContextListDecls, attributeDecls) ::= "<notPorted(\"AltLabelStructDecl\")>"
+
+ListenerDispatchMethod(method) ::= "<notPorted(\"ListenerDispatchMethod\")>"
+
+VisitorDispatchMethod(method) ::= "<notPorted(\"VisitorDispatchMethod\")>"
+
+/** If we don't know location of label def x, use this template */
+labelref(x) ::= "<notPorted(\"labelref\")>"
+
+/** For any action chunk, what is correctly-typed context struct ptr? */
+ctx(actionChunk) ::= "<notPorted(\"ctx\")>"
+
+// used for left-recursive rules
+recRuleAltPredicate(ruleName, opPrec) ::= "<notPorted(\"recRuleAltPredicate\")>"
+recRuleSetReturnAction(src, name) ::= "<notPorted(\"recRuleSetReturnAction\")>"
+recRuleSetStopToken() ::= "<notPorted(\"recRuleSetStopToken\")>"
+
+recRuleAltStartAction(ruleName, ctxName, label, isListLabel) ::= "<notPorted(\"recRuleAltStartAction\")>"
+
+recRuleLabeledAltStartAction(ruleName, currentAltLabel, label, isListLabel) ::= "<notPorted(\"recRuleLabeledAltStartAction\")>"
+
+recRuleReplaceContext(ctxName) ::= "<notPorted(\"recRuleReplaceContext\")>"
+
+recRuleSetPrevCtx() ::= "<notPorted(\"recRuleSetPrevCtx\")>"
+
+// Go's package clause and its fmt, sync and unicode imports, kept from being unused by
+// `var _ = ...`, have no counterpart: a Ballerina module is its folder, and an unused
+// import is an error (E21). The grammar's @header comes right after the imports, so it
+// may hold more imports (Ballerina wants them before any other declaration).
+LexerFile(lexerFile, lexer, namedActions) ::= <<
+<fileHeader(lexerFile.grammarFileName, lexerFile.ANTLRVersion)>
+
+<if(namedActions.includes)>
+// Grammar author supplied additional includes
+<namedActions.includes>
+<endif>
+import antlr/antlr4 as antlr;
+<if(namedActions.header)>
+
+<namedActions.header>
+<endif>
+<if(lexer)>
+
+<lexer>
+<endif>
+
+>>
+
+// The Lexer methods that the generated lexer doesn't override, delegated to the
+// embedded BaseLexer (Q2, option (a)).
+lexerDelegations(actionFuncs, sempredFuncs) ::= <<
+// The members of antlr:Lexer that this lexer doesn't override, delegated to the embedded BaseLexer.
+public function nextToken() returns antlr:Token => self.base.nextToken();
+public function skip() => self.base.skip();
+public function more() => self.base.more();
+public function getLine() returns int => self.base.getLine();
+public function getCharPositionInLine() returns int => self.base.getCharPositionInLine();
+public function getInputStream() returns antlr:CharStream? => self.base.getInputStream();
+public function getSourceName() returns string => self.base.getSourceName();
+public function setTokenFactory(antlr:TokenFactory factory) => self.base.setTokenFactory(factory);
+public function getTokenFactory() returns antlr:TokenFactory => self.base.getTokenFactory();
+public function getLiteralNames() returns string[]? => self.base.getLiteralNames();
+public function getSymbolicNames() returns string[]? => self.base.getSymbolicNames();
+public function getRuleNames() returns string[]? => self.base.getRuleNames();
+<if(!sempredFuncs)>
+public function sempred(antlr:RuleContext? localctx, int ruleIndex, int predIndex) returns boolean => self.base.sempred(localctx, ruleIndex, predIndex);
+<endif>
+public function precpred(antlr:RuleContext? localctx, int precedence) returns boolean => self.base.precpred(localctx, precedence);
+public function getState() returns int => self.base.getState();
+public function setState(int v) => self.base.setState(v);
+<if(!actionFuncs)>
+public function action(antlr:RuleContext? localctx, int ruleIndex, int actionIndex) => self.base.action(localctx, ruleIndex, actionIndex);
+<endif>
+public function addErrorListener(antlr:ErrorListener 'listener) => self.base.addErrorListener('listener);
+public function removeErrorListeners() => self.base.removeErrorListeners();
+public function getATN() returns antlr:ATN? => self.base.getATN();
+public function getErrorListenerDispatch() returns antlr:ErrorListener => self.base.getErrorListenerDispatch();
+public function hasError() returns boolean => self.base.hasError();
+public function getError() returns antlr:RecognitionException? => self.base.getError();
+public function setError(antlr:RecognitionException? err) => self.base.setError(err);
+public function emit() returns antlr:Token => self.base.emit();
+public function setChannel(int v) => self.base.setChannel(v);
+public function pushMode(int m) => self.base.pushMode(m);
+public function popMode() returns int => self.base.popMode();
+public function setType(int t) => self.base.setType(t);
+public function setMode(int m) => self.base.setMode(m);
+>>
+
+Lexer(lexer, atn, actionFuncs, sempredFuncs, superClass) ::= <<
+public class <lexer.name> {
+	*antlr:Lexer;
+
+	public <if(superClass)><superClass><else>antlr:BaseLexer<endif> base = new;
+	string[] channelNames = [];
+	string[] modeNames = [];
+	<if(namedActions.structmembers)>
+	// Grammar author supplied members of the instance struct
+	<namedActions.structmembers>
+	<endif>
+	// TODO: EOF string
+
+	<lexerDelegations(actionFuncs, sempredFuncs)>
+	<dumpActions(lexer, "", actionFuncs, sempredFuncs)>
+}
+
+public record {|
+	boolean once = false;
+	int[] serializedATN = [];
+	string[] channelNames = [];
+	string[] modeNames = [];
+	string[]? literalNames = ();
+	string[]? symbolicNames = ();
+	string[]? ruleNames = ();
+	antlr:PredictionContextCache? predictionContextCache = ();
+	antlr:ATN? atn = ();
+	antlr:DFA[] decisionToDFA = [];
+|} <lexer.grammarName; format="cap">LexerStaticData = {};
+
+function <lexer.grammarName; format="lower">LexerInit() {
+	var staticData = <lexer.grammarName; format="cap">LexerStaticData;
+	staticData.channelNames = [
+		"DEFAULT_TOKEN_CHANNEL", "HIDDEN"<if (lexer.channelNames)>, <lexer.channelNames:{c | "<c>"}; separator=", ", wrap><endif>
+	];
+	staticData.modeNames = [
+		<lexer.escapedModeNames:{m | "<m>"}; separator=", ", wrap>
+	];
+<if(lexer.literalNames)>
+	staticData.literalNames = [
+		<lexer.literalNames; null="\"\"", separator=", ", wrap>
+	];
+<endif>
+<if(lexer.symbolicNames)>
+	staticData.symbolicNames = [
+		<lexer.symbolicNames; null="\"\"", separator=", ", wrap>
+	];
+<endif>
+<if(lexer.ruleNames)>
+	staticData.ruleNames = [
+		<lexer.ruleNames:{r | "<r>"}; separator=", ", wrap>
+	];
+<endif>
+	staticData.predictionContextCache = antlr:newPredictionContextCache();
+	staticData.serializedATN = <if(rest(lexer.atn.segments))><lexer.grammarName; format="lower">LexerSerializedATN()<else><atn><endif>;
+	antlr:ATNDeserializer deserializer = antlr:newATNDeserializer(());
+	staticData.atn = deserializer.deserialize(staticData.serializedATN);
+	antlr:ATN atn = \<antlr:ATN>staticData.atn;
+	// Go: make([]*antlr.DFA, len(atn.DecisionToState)), filled in order below
+	staticData.decisionToDFA = [];
+	antlr:DFA[] decisionToDFA = staticData.decisionToDFA;
+	foreach int index in 0 ..\< atn.decisionToState.length() {
+		antlr:DecisionState state = atn.decisionToState[index];
+		decisionToDFA.push(antlr:newDFA(state, index));
+	}
+}
+
+<if(rest(lexer.atn.segments))>
+<SerializedATNSegments(lexer.atn, {<lexer.grammarName; format="lower">LexerSerializedATN})>
+
+<endif>
+// <lexer.name>Init initializes any static state used to implement <lexer.name>. By default the
+// static state used to implement the lexer is lazily initialized during the first call to
+// New<lexer.name>(). You can call this function if you wish to initialize the static state ahead
+// of time.
+public function <lexer.name; format="uncap">Init() {
+	var staticData = <lexer.grammarName; format="cap">LexerStaticData;
+	// Go: staticData.once.Do(<lexer.grammarName; format="lower">LexerInit)
+	lock {
+		if !staticData.once {
+			<lexer.grammarName; format="lower">LexerInit();
+			staticData.once = true;
+		}
+	}
+}
+
+// New<lexer.name> produces a new lexer instance for the optional input antlr.CharStream.
+public function new<lexer.name>(antlr:CharStream? input) returns <lexer.name> {
+	<lexer.name; format="uncap">Init();
+	<lexer.name> l = new;
+	l.base = antlr:newBaseLexer(input);
+	l.base.virt = l;
+	var staticData = <lexer.grammarName; format="cap">LexerStaticData;
+	l.base.interpreter = antlr:newLexerATNSimulator(l, staticData.atn, staticData.decisionToDFA, staticData.predictionContextCache);
+	l.channelNames = staticData.channelNames;
+	l.modeNames = staticData.modeNames;
+	l.base.base.ruleNames = staticData.ruleNames;
+	l.base.base.literalNames = staticData.literalNames;
+	l.base.base.symbolicNames = staticData.symbolicNames;
+	l.base.base.grammarFileName = "<lexer.grammarFileName>";
+	// TODO: l.EOF = antlr.TokenEOF
+
+	return l;
+}
+<if(rest(lexer.tokens))>
+
+// <lexer.name> tokens.
+<lexer.tokens:{k | public const int <lexer.name><k> = <lexer.tokens.(k)>;}; separator="\n">
+<elseif(lexer.tokens)>
+
+// <lexer.name><first(lexer.tokens)> is the <lexer.name> token.
+public const int <lexer.name><first(lexer.tokens)> = <lexer.tokens.(first(lexer.tokens))>;
+<endif>
+
+<if(rest(lexer.escapedChannels))>
+
+// <lexer.name> escapedChannels.
+<lexer.escapedChannels:{c | public const int <lexer.name><c> = <lexer.escapedChannels.(c)>;}; separator="\n">
+<elseif(lexer.escapedChannels)>
+
+// <lexer.name><first(lexer.escapedChannels)> is the <lexer.name> channel.
+public const int <lexer.name><first(lexer.escapedChannels)> = <lexer.escapedChannels.(first(lexer.escapedChannels))>;
+<endif>
+
+<if(rest(rest(lexer.escapedModeNames)))>
+
+// <lexer.name> modes.
+<rest(lexer.escapedModeNames):{m | public const int <lexer.name><m> = <i>;}; separator="\n">
+<elseif(rest(lexer.escapedModeNames))>
+
+// <lexer.name><first(rest(lexer.escapedModeNames))> is the <lexer.name> mode.
+public const int <lexer.name><first(rest(lexer.escapedModeNames))> = 1;
+<endif>
+<if(namedActions.members)>
+
+<namedActions.members>
+<endif>
+>>
+
+SerializedATN(model) ::= <<
+<if(model.serialized)>[
+	<model.serialized; separator=", ", wrap>
+]<endif>
+>>
+
+/**
+ * A serialized ATN longer than one segment (BallerinaTarget.getSerializedATNSegmentLimit).
+ * As one int[] literal it doesn't compile: each distinct int takes a constant-pool entry,
+ * and a large ATN has more distinct ints (its state numbers) than a class file can hold,
+ * so the compiler reports "file is too large". Each segment is instead a string of
+ * decimal ints, one line in a function of its own, decoded by <name>Decode and joined
+ * by <name>() (E54).
+ */
+SerializedATNSegments(model, name) ::= <<
+function <name>() returns int[] {
+	int[] serializedATN = [];
+	<model.segments:{s | serializedATN.push(...<name>Decode(<name>Segment<i0>()));}; separator="\n">
+	return serializedATN;
+}
+
+function <name>Decode(string segment) returns int[] {
+	int[] ints = [];
+	foreach string s in re `,`.split(segment) {
+		ints.push(checkpanic int:fromString(s));
+	}
+	return ints;
+}
+
+<model.segments:{s | function <name>Segment<i0>() returns string => "<s; separator=",">";}; separator="\n\n">
+>>
+
+/**
+ * Using a type to init value map, try to init a type; if not in table
+ *	must be an object, default value is "nil".
+ */
+initValue(typeName) ::= "<notPorted(\"initValue\")>"
+
+codeFileExtension() ::= ".bal"
