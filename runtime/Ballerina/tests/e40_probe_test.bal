@@ -51,3 +51,47 @@ function e40ClassesKeepTheirObjectTypes() {
     test:assertTrue(a5 is RecognitionException);
     test:assertTrue(a6 is RecognitionException);
 }
+
+// Added after review E40-file38 (step 6): one class from each family that includes an
+// object type, so the next E40 case is caught here rather than by an unrelated test
+// (D125). BaseATNSimulator broke in file 38's first draft (E50).
+@test:Config {}
+function e40FamiliesKeepTheirObjectTypes() {
+    BaseATNSimulator sim = new;
+    IATNSimulator i1 = sim;
+    BasicBlockStartState bbs = newBasicBlockStartState();
+    BlockStartState i2 = bbs;
+    DecisionState i3 = bbs;
+    StarLoopEntryState sle = newStarLoopEntryState();
+    DecisionState i4 = sle;
+    ATNState i5 = newBasicState();
+    ATNState i6 = newBlockEndState();
+    ATNState i7 = newLoopEndState();
+    var [lexer, _, _] = fakeLexer("a");
+    Lexer i8 = lexer;
+    TokenSource i9 = lexer;
+    Recognizer i10 = lexer;
+    LexerAction i11 = LexerSkipActionINSTANCE;
+    LexerAction i12 = newLexerTypeAction(1);
+    LexerAction i13 = newLexerCustomAction(0, 0);
+    LexerAction i14 = newLexerIndexedCustomAction(0, newLexerCustomAction(0, 0));
+    ErrorListener i15 = newDefaultErrorListener();
+    ErrorListener i16 = ConsoleErrorListenerINSTANCE;
+    ErrorListener i17 = newProxyErrorListener([]);
+    ParserRuleContext i18 = newBaseParserRuleContext((), -1);
+    Token i19 = lexer.emitEOF();
+    CharStream i20 = newInputStream("a");
+    TokenFactory i21 = CommonTokenFactoryDEFAULT;
+    Transition i22 = newAtomTransition(newBasicState(), 1);
+    SemanticContext i23 = newPredicate(0, 0, false);
+
+    any[] values = [i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23];
+    test:assertTrue(values[0] is IATNSimulator);
+    test:assertTrue(values[1] is BlockStartState && values[2] is DecisionState && values[3] is DecisionState);
+    test:assertTrue(values[4] is ATNState && values[5] is ATNState && values[6] is ATNState);
+    test:assertTrue(values[7] is Lexer && values[8] is TokenSource && values[9] is Recognizer);
+    test:assertTrue(values[10] is LexerAction && values[11] is LexerAction && values[12] is LexerAction && values[13] is LexerAction);
+    test:assertTrue(values[14] is ErrorListener && values[15] is ErrorListener && values[16] is ErrorListener);
+    test:assertTrue(values[17] is ParserRuleContext && values[18] is Token && values[19] is CharStream);
+    test:assertTrue(values[20] is TokenFactory && values[21] is Transition && values[22] is SemanticContext);
+}
