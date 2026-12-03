@@ -77,11 +77,11 @@ Phase 2a: files 1 to 40. Phase 2b: files 41 to 48.
 | 30 | [x] | dfa.go | 175 | dfa_serializer.go: NewDFASerializer, NewLexerDFASerializer. Nothing left stubbed: `dfa_serializer.bal` (file 31) went into the same commit. Tested in D124; the text of a DFA with states in D130 (file 31) |
 | 31 | [x] | dfa_serializer.go | 158 | Nothing stubbed. Ported in `771a36daa` with file 30; finished with its D entries (D126 to D129, K25, K76; K77 closed with Go kept) and tested in D130 |
 | 32 | [x] | error_listener.go | 100 | errors.go: RecognitionException; parser.go: Parser; recognizer.go: Recognizer. Still stubbed: Parser (empty), RecognitionException (empty), Recognizer (sempred, precpred). E40: the listener classes stay in `error_listener.bal`, which sorts after `dfa_state.bal`; `tests/e40_probe_test.bal` passes (D131). Tested in D133 |
-| 33 | [ ] | errors.go | 259 | lexer.go: Lexer; parser.go: Parser; recognizer.go: Recognizer |
-| 34 | [ ] | recognizer.go | 241 | |
+| 33 | [ ] | errors.go | 259 | lexer.go: Lexer; parser.go: Parser; recognizer.go: Recognizer. Watch: E40: when the `Parser` stub gains `getInterpreter()` (`errors.go:214`), return an object type (`IATNSimulator?`), not the class `ParserATNSimulator` (review R-31to32, judgment call a: the class broke `ParserATNSimulator <: IATNSimulator` in a scratch copy); update `TestRecognizer`, `TestParser` and `TestException` in `tests/error_listener_test.bal` with the stubs |
+| 34 | [ ] | recognizer.go | 241 | Watch: `'listener` is a keyword (E7); `listeners` starts as `[ConsoleErrorListenerINSTANCE]` and is never `()`, so `getErrorListenerDispatch` never reaches K82's panic |
 | 35 | [ ] | lexer.go | 426 | lexer_atn_simulator.go: ILexerATNSimulator |
 | 36 | [ ] | lexer_action.go | 452 | |
-| 37 | [ ] | lexer_action_executor.go | 173 | Watch: `Hash()`'s nil-receiver 61 can't be a method; callers test for nil, and `ATNConfig.lHash` uses Java's 0 (D101) |
+| 37 | [ ] | lexer_action_executor.go | 173 | Watch: `Hash()`'s nil-receiver 61 can't be a method; callers test for nil, and `ATNConfig.lHash` uses Java's 0 (D101). Add `LexerActionExecutor` to `tests/e40_probe_test.bal` as a `Collectable` (review R-31to32, judgment call a) |
 | 38 | [ ] | atn_deserializer.go | 684 | Watch: `verifyATN` is one Go `switch` where Java uses separate `if`s, so most decision states never reach Go's `case DecisionState:` check (review R-14to21, judgment call e); expect a K entry |
 | 39 | [ ] | common_token_stream.go | 450 | |
 | 40 | [ ] | lexer_atn_simulator.go | 677 | |
@@ -92,7 +92,7 @@ Phase 2a: files 1 to 40. Phase 2b: files 41 to 48.
 | 45 | [ ] | trees.go | 142 | |
 | 46 | [ ] | trace_listener.go | 32 | |
 | 47 | [ ] | error_strategy.go | 702 | Watch: `GetErrorRecoverySet` (`error_strategy.go:621`) walks up with `ctx.GetParent().(ParserRuleContext)`, the K53 pattern |
-| 48 | [ ] | parser_atn_simulator.go | 1666 | |
+| 48 | [ ] | parser_atn_simulator.go | 1666 | Watch: add `ParserATNSimulator` to `tests/e40_probe_test.bal` as an `IATNSimulator` (review R-31to32, judgment call a) |
 
 ## Not in the order
 

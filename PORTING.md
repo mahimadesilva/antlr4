@@ -292,6 +292,7 @@ These are not porting rules yet. They are facts to settle before writing the tem
 - Unused imports are errors (E21), so templates must import conditionally. Go's `var _ = fmt.Printf`-style suppression has no equivalent.
 - Lexer mode constants use `iota + 1` (Go.stg:1599) → explicit values.
 - Go.stg templates that are broken or Java-flavoured and must not be copied blindly (per the review): `AltBlock` `_input.LT(1)` (Go.stg:662), `ExceptionClause` (893), `AttributeDecl` init (959), `recRuleSetReturnAction` (1408), `javaTypeInitMap` (1626), and the placement of `@members` (234).
+- Generated `LiteralNames` and `SymbolicNames` must hold `""` where Java's hold `null`, as Go.stg does (`Go.stg:184, 189`): `DFASerializer.getEdgeLabel` (D127) and `IntervalSet`'s element names test for `""`. (Added 2026-12-03, review R-31to32, judgment call e.)
 - Generated files keep `Target`'s default names (`<Grammar>Lexer.bal`, `<Grammar>Parser.bal`; `Target.java:456-460`), so the shared test infra needs no change (Q12, decided).
 
 ---
