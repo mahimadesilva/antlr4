@@ -1290,3 +1290,48 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Change: Checks the new recognizer's state (-1), single console listener and empty name lists; the name getters (with K89's token names), state and error setters; that added listeners receive a dispatched call in order and that `removeErrorListeners` empties the list; `getTokenErrorDisplay` for no token, escaped whitespace, and empty text (K91); `getErrorHeader`; and Go's panics (K88, K90). `TestRecognizer` and `TestParser` now delegate the `Recognizer` methods to a `BaseRecognizer` (created in `init`, since a field default can't call a non-isolated function, E43), and `tests/errors_test.bal` sets their state with `setState`.
 - Reason: the Recognizer stub is replaced
 - Behaviour impact: none (not part of the built package)
+
+### D144: the lexer's embedded recognizer, optional fields and `virt`
+- Go: `runtime/Go/antlr/v4/lexer.go:18-120` `Lexer`, `BaseLexer`, `NewBaseLexer`, the constants, and the methods
+- Java: n/a
+- Ballerina: `runtime/Ballerina/lexer.bal`
+- Kind: language
+- Change: The embedded `*BaseRecognizer` is a field `base`, set by `newBaseLexer` to `newBaseRecognizer()` (as D46), with a one-line delegation for each of its promoted methods; Go's promoted field `GrammarFileName` is `base.grammarFileName`. `BaseLexer` includes `*Lexer`, which includes `*TokenSource` and `*Recognizer` (no shared members). Fields that hold Go interfaces or pointers are optional with `()` as Go's nil: `interpreter` (`ILexerATNSimulator?`), `virt` (`Lexer?`, set to the lexer itself by `newBaseLexer`, as Go's `lexer.Virt = lexer`), `input`, `factory`, `token` and `tokenFactorySourcePair`; Go's calls through them are casts (`<CharStream>self.input`, `<ILexerATNSimulator>self.interpreter`, `<Lexer>self.virt`, `<TokenFactory>self.factory`), which panic where Go would dereference nil; `reset` copies `input` to a local before its nil test (E22), and `nextToken` and `getTokenFactory` return their fields with a cast (Go returned a possibly nil interface). `getInterpreter` returns `ILexerATNSimulator?` and `setInputStream` takes `CharStream?`, since Go's `SetInputStream` and `Reset` handle a nil input. Go's struct literals `&TokenSourceCharStreamPair{lexer, input}` are `new` plus two assignments (section 3.5). `PopMode` ignores `intStackPop`'s error as Go's `i, _ :=` does, with Go's zero value 0. `fmt.Println` is `io:println`, and `fmt.Sprint` of the mode stack is `sprintSlice`. `listener` and `start` are keywords and are quoted (E7). `ILexerATNSimulator` is stubbed in `stubs.bal` with its six methods until `lexer_atn_simulator.go` (file 40); the `Lexer` stub is gone.
+- Reason: section 3.2 (Pattern 1), section 3.5 (nil, fields, struct literals), section 2 (keywords), E22, E7
+- Behaviour impact: none
+
+### D145: `safeMatch` tests the returned exception (Q3b)
+- Go: `runtime/Go/antlr/v4/lexer.go:166-178` `(*BaseLexer).safeMatch`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/Lexer.java` `nextToken` (`catch (LexerNoViableAltException e)`)
+- Ballerina: `runtime/Ballerina/lexer.bal` `BaseLexer.safeMatch`, and `ILexerATNSimulator.'match` in `stubs.bal`
+- Kind: language
+- Change: `'match` returns `int|RecognitionException` (Q3b, option (c)), and `safeMatch`, which keeps `returns int`, tests `r is RecognitionException` where Go's deferred `recover()` tested `e.(RecognitionException)`: it calls `notifyListeners` and `recover` and returns `LexerSkip`. No panic is caught, so a runtime panic, or one from an action or predicate, propagates, as in Java, where Go's `recover()` swallowed any panic that wasn't a `RecognitionException` (K23). Go's named result `ret` is the returned value.
+- Reason: Q3b (decided 2026-12-03), K23 (decided 2026-11-30)
+- Behaviour impact: a panic other than a recognition error is no longer swallowed (Java's behaviour); none for the lexer error tests, which see the same report and recovery (checked in D148's test)
+
+### D146: `NextToken`'s deferred release runs before each return
+- Go: `runtime/Go/antlr/v4/lexer.go:186-193` `(*BaseLexer).NextToken` (`defer func() { b.input.Release(tokenStartMarker) }()`)
+- Java: `runtime/Java/src/org/antlr/v4/runtime/Lexer.java` `nextToken` (`finally { _input.release(tokenStartMarker); }`)
+- Ballerina: `runtime/Ballerina/lexer.bal` `BaseLexer.nextToken`
+- Kind: language
+- Change: The deferred closure becomes `(<CharStream>self.input).release(tokenStartMarker);` before each of the two `return`s; like Go's closure, it reads the `input` field at exit time. Go's comments are kept where the `defer` was. A panic inside the loop (from an action, a predicate, or a cast of a nil field) skips the release, where Go's `defer` and Java's `finally` would still run it.
+- Reason: section 3.3 (`defer`)
+- Behaviour impact: none for the runtime's streams, whose `release` does nothing (`InputStream`); a lexer that panics is not recovered from in either runtime
+
+### D147: K23's lexer items: null text, the source name and the escaped error text
+- Go: `runtime/Go/antlr/v4/lexer.go:103, 133, 150-152, 205, 321, 349-351, 382-389` (`text`, `GetSourceName`, `EmitEOF`, `GetText`, `notifyListeners`)
+- Java: `runtime/Java/src/org/antlr/v4/runtime/Lexer.java` `_text`, `getSourceName`, `emitEOF`, `getText`, `notifyListeners`, `getErrorDisplay(String)`
+- Ballerina: `runtime/Ballerina/lexer.bal`
+- Kind: java-over-go
+- Change: `text` is `string?`, with `()` for Java's null where Go set `""` (the constructor, `reset`, `nextToken`), `emitEOF` passes `()` to the factory where Go passed `""`, and `getText` tests `text !is ()` (copied to a local, E22) where Go tested `!= ""`; so an empty override from an action gives an empty token text, as in Java, and the factory (D34) reads the input's text only when no override was set. `getSourceName` returns the input's source name where Go returned the grammar file name. `notifyListeners` escapes the offending text with Java's `getErrorDisplay(String)`, added as a non-public method that pushes `getErrorDisplayForChar` of each code point (`\n`, `\t`, `\r` become `\\n`, `\\t`, `\\r`); Java loops over UTF-16 chars, which gives the same text (K29). Each place is marked `// K23`.
+- Reason: K23 (decided 2026-11-30), K29 (closed 2026-12-03)
+- Behaviour impact: a lexer error at a tab or newline prints `token recognition error at: '\t'` with the escape, as Java does, where Go printed the raw character (LexerErrors descriptors whose offending text has whitespace); an empty `setText("")` gives an empty token text, as in Java. Checked in D148's test.
+
+### D148: tests/lexer_test.bal
+- Go: n/a
+- Java: `runtime/Java/src/org/antlr/v4/runtime/Lexer.java` (expected values read from the code)
+- Ballerina: `runtime/Ballerina/tests/lexer_test.bal`; `tests/errors_test.bal` and `tests/error_listener_test.bal` changed
+- Kind: added
+- Change: Drives `BaseLexer` with a simulator double (`FakeLexerSim`, one character per match; a space skips, `+` asks for more, `e` sets an empty text, `#` and a tab return a `LexerNoViableAltException`) and checks: the tokens' text, positions and types, the skipped space, `more`, the error report (escaped text, line and column, through a recording listener) and the recovery through the simulator (D145, D147), the EOF token (twice), `reset` and `getAllTokens`; the empty and non-empty text overrides and `getText`; the mode passed to the simulator, `pushMode`/`popMode`, the empty-stack panic (K93) and `reset` of the modes; `getErrorDisplay`, `getCharErrorDisplay`, `getSourceName` (K23), `recover` with each kind of exception and at EOF (K94), `setInputStream`, and the panic without input (K92). `tests/errors_test.bal` builds its lexer exceptions with a real `BaseLexer`, and `TestRecognizer` is now only a `Recognizer`.
+- Reason: the Lexer stub is replaced, and D145 to D147 depart from Go
+- Behaviour impact: none (not part of the built package)
