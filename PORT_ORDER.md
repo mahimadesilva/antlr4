@@ -82,7 +82,7 @@ Phase 2a: files 1 to 40. Phase 2b: files 41 to 48.
 | 35 | [x] | lexer.go | 426 | lexer_atn_simulator.go: ILexerATNSimulator. Still stubbed: ILexerATNSimulator (all six methods; `'match` returns `int|RecognitionException`, D145). K23 applied (D145, D147); K29 and K92 to K95 closed with Go kept. Tested in D148
 | 36 | [x] | lexer_action.go | 452 | Nothing stubbed. K12, K13, K25 applied (D150); K96 closed with Go kept. Tested in D151
 | 37 | [x] | lexer_action_executor.go | 173 | Nothing stubbed. No `*Collectable`; in the E40 probe as a `Collectable` (D152). K4 applied (D153); K97 closed with Go kept. Tested in D155
-| 38 | [ ] | atn_deserializer.go | 684 | Watch: `verifyATN` is one Go `switch` where Java uses separate `if`s, so most decision states never reach Go's `case DecisionState:` check (review R-14to21, judgment call e); expect a K entry |
+| 38 | [x] | atn_deserializer.go | 684 | Nothing stubbed. E50: `loopEndStateIntPair.item0` is an `ATNState?` (D157); the E40 probe gained a test for each family (D158). K30 and K99 to K101 closed with Go kept (D159). Tested in D158 |
 | 39 | [ ] | common_token_stream.go | 450 | |
 | 40 | [ ] | lexer_atn_simulator.go | 677 | Watch: Q3b (option (c)): `failOrAccept` returns `newLexerNoViableAltException(...)`, and it, `execATN`, `matchATN` and `'match` (also in `ILexerATNSimulator`) return `int|RecognitionException`; `matchATN` returns early before its debug print; `'match` releases `mark` on both paths (PORTING.md section 3.3) |
 | 41 | [ ] | tokenstream_rewriter.go | 662 | |

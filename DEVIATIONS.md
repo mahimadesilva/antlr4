@@ -1398,3 +1398,40 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Change: Checks against Java the executors' hashes (including an empty one, and K97's nil), `append` with and without an executor and that it leaves the old executor unchanged (D153), `fixOffsetBeforeMatch` (a new executor whose custom action is indexed, and the same executor when nothing needs an offset), and `'equals`; and, with a recording action on `tests/lexer_test.bal`'s lexer double, the input positions at which `execute` runs indexed, position-dependent and other actions and the final seek (D154). Added after review R-34to37-5, with values from `experiments/ref/LexerEdgeCheck.java`: two indexed actions, the second landing on the stop index or not, and `fixOffsetBeforeMatch` on a partly indexed executor. The E40 probe gained `LexerActionExecutor` as a `Collectable` (D152).
 - Reason: D152 to D154 depart from Go
 - Behaviour impact: none (not part of the built package)
+
+### D156: the deserializer's shape
+- Go: `runtime/Go/antlr/v4/atn_deserializer.go` (whole file)
+- Java: n/a
+- Ballerina: `runtime/Ballerina/atn_deserializer.bal`
+- Kind: language
+- Change: Go's `data []int32` is `int[]` (section 3.1). The pair structs `loopEndStateIntPair` and `blockStartStateIntPair` are module-private classes built with `new` and assigned field by field (section 3.5; `loopEndStateIntPair.item0` is typed as in D157). `NewATNDeserializer`'s nil default is `options0 is () ? defaultATNDeserializationOptions_ : options0` (E44, Q7's renamed variable), and the stored `options` is `ATNDeserializationOptions?`, cast where Go dereferences it. Go's preallocations (`make([]T, 0, n)`, `readSets`'s capacity check) are empty arrays grown with `push`, the capacity check kept as a comment; `make([]int, n)` and `make([]*RuleStartState, n)` are `setLength` on fresh arrays (section 3.5), the state lists typed `ATNState?[]` as in `ATN` (D82). `readSets`'s unnamed first parameter is `_p1` and its assigned `sets` is `sets0`; `edgeFactory`'s blank third parameter is `_p3`. Go's type assertions are casts, its `x, ok := y.(T)` tests and type switches are `is` chains (in `verifyATN`, an `if`/`else if` chain in Go's case order, with Go's `default` last), and its `switch` on constants is `match`. In `stateFactory`, Go's `var s ATNState` is `ATNState? s = ()`, cast at `SetRuleIndex`, because Ballerina doesn't count the `_` arm's panic as assigning `s`. Fields Go reaches through embedded structs (`bypassStart.BaseBlockStartState.BaseDecisionState.BaseATNState.ruleIndex`) are reached through the `base` chain (Pattern 1), and `&bypassStart.BaseDecisionState` is `bypassStart.base.base`.
+- Reason: sections 2, 3.1, 3.5 and 3.7, E44, Q7, D82
+- Behaviour impact: none
+
+### D157: `loopEndStateIntPair.item0` is an `ATNState?`
+- Go: `runtime/Go/antlr/v4/atn_deserializer.go:14-17` `loopEndStateIntPair.item0 *LoopEndState`
+- Java: n/a (Java uses `Pair<LoopEndState,Integer>`)
+- Ballerina: `runtime/Ballerina/atn_deserializer.bal` `loopEndStateIntPair`
+- Kind: language
+- Change: The field is typed with the object type `ATNState?` instead of the class `LoopEndState?`, and `readStates` casts it back to `LoopEndState` where it sets `loopBackState` (Go's code already reads it as a `*LoopEndState` there).
+- Reason: E50 and the section 3.5 row added with it: with the class as the field type, `atn_deserializer.bal` (which sorts before `atn_simulator.bal`) made `DFAState` and `BaseATNSimulator` lose their object types
+- Behaviour impact: none
+
+### D158: tests/atn_deserializer_test.bal and more E40 probe checks
+- Go: n/a
+- Java: `runtime/Ballerina/experiments/ref/AtnDeserializerCheck.java` (local only) printed the expected values, from the ATNs of `experiments/ref/atn/DLexer.g4` and `DParser.g4` serialized by the tool's Java target
+- Ballerina: `runtime/Ballerina/tests/atn_deserializer_test.bal`; `tests/e40_probe_test.bal` changed
+- Kind: added
+- Change: Deserializes a lexer ATN (two modes, a channel, every lexer action type, a predicate, a non-greedy loop, sets, a not-set, a code point above U+FFFF) and a parser ATN (left recursion with precedence predicates, `*`, `+` and `?` blocks, a predicate, an action, a not-set, a wildcard, `EOF`) and compares a dump of every state (type, rule, epsilon-only, decision, greediness, end, start and loop-back states, precedence flags) and transition (type, target and arguments, label), the decisions, rules, modes and lexer actions with Java's; checks that the bypass option leaves a lexer ATN unchanged, Go's panics for a wrong version and an invalid state type (K99) and for the bypass option on a parser ATN (K101, D159), and `stringInSlice`. The E40 probe (D125) gained a second test, `e40FamiliesKeepTheirObjectTypes`, after review E40-file38: `BaseATNSimulator` as an `IATNSimulator` (which broke in this file's first draft and only `tests/errors_test.bal` caught), and one class from each family that includes an object type (block, decision and other states, `BaseLexer`, lexer actions, error listeners, a parser rule context, a token, a char stream, the token factory, a transition, a predicate), statically and at run time.
+- Reason: the file is new, and E50 showed a gap in the probe
+- Behaviour impact: none (not part of the built package)
+
+### D159: a bound test where Go's write would panic (K101)
+- Go: `runtime/Go/antlr/v4/atn_deserializer.go:333` `atn.ruleToTokenType[i] = atn.maxTokenType + i + 1`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/ATNDeserializer.java` `generateRuleBypassTransitions` (allocates `ruleToTokenType` first)
+- Ballerina: `runtime/Ballerina/atn_deserializer.bal` `generateRuleBypassTransitions`
+- Kind: language
+- Change: Before the write, `if i >= atn.ruleToTokenType.length() { panic error("index out of range [<i>] with length <n>"); }`, Go's runtime message. A parser ATN's `ruleToTokenType` is nil in Go and empty here; Go's write panics, while writing past the end of a Ballerina `int[]` grows it (E5b), which would carry the port into Go's endless `for count > 0` loop in `generateRuleBypassTransition` (K101).
+- Reason: K101 (Go kept), E5b
+- Behaviour impact: none: the panic is Go's, and nothing sets the bypass option (K101)
+
