@@ -356,6 +356,7 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Behaviour impact: none (not part of the built package)
 
 ### D40: newFileStream reads with io:fileReadString
+(Superseded 2026-12-04 by D181: `io:fileReadString` rewrites line ends, E53.)
 - Go: `runtime/Go/antlr/v4/file_stream.go:21-62` `NewFileStream` (`os.Open`, deferred `Close`, `Stat`, the `ReadRune` loop)
 - Java: `runtime/Java/src/org/antlr/v4/runtime/CharStreams.java` `fromFileName`
 - Ballerina: `runtime/Ballerina/file_stream.bal` `newFileStream`
@@ -1624,3 +1625,12 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Change: An ATN of at most 5000 ints is one `int[]` literal, as in Go. A longer one is split into segments of 5000 ints, each a string of decimal ints returned by a function `<grammar>LexerSerializedATNSegment<i>`; `<grammar>LexerSerializedATN()` decodes them with `<grammar>LexerSerializedATNDecode` (``re `,`.split`` and `int:fromString`) and joins them, and `<grammar>LexerInit` assigns its result. The tool's `SerializedATN` model has no segments (only `SerializedJavaATN` has), so `BallerinaTarget` registers a model adaptor that adds a `segments` property; the model class is unchanged.
 - Reason: E54: a large ATN as `int[]` literals overflows the class file's constant pool (`file is too large`), whether in one literal or in segments
 - Behaviour impact: none; the `AtnStatesSizeMoreThan65535` lexer (669k ints) builds in about 6 s and prints Java's tokens. Decoding adds about 0.5 s to the first `new<Lexer>` for that size; ATNs of at most 5000 ints are unchanged
+
+### D181: `newFileStream` reads bytes and decodes them as Java does
+- Go: `runtime/Go/antlr/v4/file_stream.go:21-62` `NewFileStream` (`os.Open`, `Stat`, the `ReadRune` loop)
+- Java: `runtime/Java/src/org/antlr/v4/runtime/CharStreams.java:104-115, 172` `fromFileName`, `fromChannel` (the JVM's UTF-8 decoder with `CodingErrorAction.REPLACE`)
+- Ballerina: `runtime/Ballerina/file_stream.bal` `newFileStream`; `runtime/Ballerina/goutil.bal` `decodeUtf8`, `isUtf8Continuation`, `isMalformed3Prefix`, `isMalformed4Prefix`; `runtime/Ballerina/tests/file_stream_test.bal` `fileStreamDecodesAsJava`
+- Kind: java-over-go
+- Change: `io:fileReadBytes(fileName)` and `decodeUtf8` replace D40's `io:fileReadString`, which turns `\r\n` and a lone `\r` into `\n` and drops one final line end (E53). `decodeUtf8` is a port of `sun.nio.cs.UTF_8.Decoder.decodeArrayLoop` and `malformedN` over the whole input: one U+FFFD for each malformed sequence the JVM reports, with Java's lengths (a truncated prefix is one sequence, an encoded surrogate is one sequence of 3 bytes, an overlong `E0 80` or `F0 8F` prefix and a lead byte from `F5` are one byte each), and one U+FFFD for a sequence cut short by the end of the input. Java decodes 4096 bytes at a time, which gives the same result. The `io:Error` of a failed read is still returned (K44).
+- Reason: E53, K43, K44 (decided 2026-12-04, phase 4a: option (a))
+- Behaviour impact: a descriptor input's final `\n` and every `\r` now reach the lexer, as in Java and Go (`LexerExec/LineSeparatorCrLf`, and every multi-line input's last token position). Checked in `fileStreamDecodesAsJava` against `experiments/ref/FileStreamCheck.java` on line ends, the E36 inputs, 33 inputs covering each branch of the decoder, and three sequences across Java's 4096-byte boundary.
