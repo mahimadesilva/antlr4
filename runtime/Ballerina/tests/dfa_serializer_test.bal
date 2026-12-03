@@ -116,7 +116,32 @@ function lexerDfaDumpsMatchJava() {
     test:assertEquals(ls.toString(), expected);
     test:assertEquals(ls.getEdgeLabel(97), "'a'");
     test:assertEquals(ls.getEdgeLabel(0).toCodePointInts(), [39, 0, 39]);
+    // above the DFA's edge range (127), so never in a dump
+    test:assertEquals(ls.getEdgeLabel(0xE9).toCodePointInts(), [39, 0xE9, 39]);
+    test:assertEquals(ls.getEdgeLabel(0x1F600).toCodePointInts(), [39, 0x1F600, 39]);
+    // D129: Java appends the lone surrogate 0xD800
+    test:assertEquals(ls.getEdgeLabel(0xD800).toCodePointInts(), [39, 0xFFFD, 39]);
     test:assertEquals(ls.getStateString(l1), ":s1=>5");
+}
+
+@test:Config {}
+function precedenceDfaDumpsMatchJava() {
+    StarLoopEntryState prec = newStarLoopEntryState();
+    prec.precedenceRuleDecision = true;
+    DFA pd = newDFA(prec, 0);
+    // K77 (Go kept): Java's serializer gives null; the start state is not in the store
+    test:assertEquals(pd.toString(["", "'a'", ""], ["", "A", "B"]), "");
+
+    DFAState p1 = serializerState(1);
+    DFAState p2 = serializerState(2);
+    p2.isAcceptState = true;
+    p2.setPrediction(1);
+    p1.setEdges([(), (), p2]);
+    pd.setPrecedenceStartState(1, p1);
+    _ = pd.put(p1);
+    _ = pd.put(p2);
+    // the precedence start state's edge to s1 is not printed
+    test:assertEquals(pd.toString(["", "'a'", ""], ["", "A", "B"]), "s1-'a'->:s2=>1\n");
 }
 
 @test:Config {}

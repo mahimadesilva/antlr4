@@ -3,8 +3,9 @@
 // listener does nothing, and that a proxy without delegates panics with Java's message
 // (K82) (PORTING.md D131 to D133). The expected values were printed by Java's
 // ConsoleErrorListener, ProxyErrorListener and BaseErrorListener
-// (experiments/ref/ErrorListenerCheck.java, 2026-12-03); Java's println ends the line with
-// the platform separator (\r\n on Windows), Go's Fprintln and io:fprintln with \n.
+// (experiments/ref/ErrorListenerCheck.java, 2026-12-03). Java's println and io:fprintln
+// end the line with the platform separator (\r\n on Windows), Go's Fprintln with \n; the
+// test infrastructure drops \r from a program's output (StreamReader).
 
 import ballerina/io;
 import ballerina/test;
@@ -20,7 +21,7 @@ class RecordingListener {
     }
 
     public function syntaxError(Recognizer recognizer, any offendingSymbol, int line, int column, string msg, RecognitionException? e) {
-        self.log.push(self.name + ".syntaxError(" + sprint(offendingSymbol) + "," + line.toString() + "," + column.toString()
+        self.log.push(self.name + ".syntaxError(" + (offendingSymbol is () ? "null" : sprint(offendingSymbol)) + "," + line.toString() + "," + column.toString()
             + "," + msg + "," + (e is () ? "nil" : "e") + ")");
     }
 
@@ -42,6 +43,9 @@ class RecordingListener {
     }
 }
 
+// TestRecognizer, TestParser and TestException implement the stubs of Recognizer, Parser
+// and RecognitionException in stubs.bal; update them when errors.go, recognizer.go and
+// parser.go (files 33, 34 and 43) replace those stubs.
 class TestRecognizer {
     *Recognizer;
 
@@ -53,11 +57,23 @@ class TestRecognizer {
 class TestParser {
 }
 
-// What io:fprintln received while consoleCapture is on.
+class TestException {
+    *RecognitionException;
+}
+
+// What io:fprintln received while captureFprintln is on.
 string[] consoleLines = [];
 
+// The mock replaces io:fprintln for every test in the package, so it passes calls
+// through to the real function except inside consoleListenerPrintsJavaText, and the
+// `after` hook restores that even when the test fails.
 @test:Mock {moduleName: "ballerina/io", functionName: "fprintln"}
 test:MockFunction fprintlnMock = new;
+
+@test:BeforeSuite
+function passFprintlnThrough() {
+    test:when(fprintlnMock).callOriginal();
+}
 
 function captureFprintln(io:FileOutputStream fileOutputStream, io:Printable... values) {
     string[] parts = [fileOutputStream === io:stderr ? "stderr:" : "stdout:"];
@@ -67,7 +83,7 @@ function captureFprintln(io:FileOutputStream fileOutputStream, io:Printable... v
     consoleLines.push(string:'join("", ...parts));
 }
 
-@test:Config {}
+@test:Config {after: passFprintlnThrough}
 function consoleListenerPrintsJavaText() {
     test:when(fprintlnMock).call("captureFprintln");
     consoleLines = [];
@@ -76,7 +92,6 @@ function consoleListenerPrintsJavaText() {
     ConsoleErrorListenerINSTANCE.reportAmbiguity(new TestParser(), newDFA((), 0), 0, 1, true, (), newATNConfigSet(false));
     ConsoleErrorListenerINSTANCE.reportAttemptingFullContext(new TestParser(), newDFA((), 0), 0, 1, (), newATNConfigSet(false));
     ConsoleErrorListenerINSTANCE.reportContextSensitivity(new TestParser(), newDFA((), 0), 0, 1, 1, newATNConfigSet(false));
-    test:when(fprintlnMock).callOriginal();
     test:assertEquals(consoleLines, ["stderr:line 3:14 token recognition error at: '#'"]);
     test:assertTrue(ConsoleErrorListenerINSTANCE === ConsoleErrorListenerINSTANCE);
     test:assertFalse(newConsoleErrorListener() === ConsoleErrorListenerINSTANCE);
@@ -96,6 +111,8 @@ function proxyListenerForwardsInOrder() {
     proxy.reportAmbiguity(new TestParser(), dfa, 5, 7, false, alts, configs);
     proxy.reportAttemptingFullContext(new TestParser(), dfa, 5, 8, (), configs);
     proxy.reportContextSensitivity(new TestParser(), dfa, 6, 9, 2, configs);
+    // the lexer's call: no offending symbol, with an exception
+    proxy.syntaxError(new TestRecognizer(), (), 4, 0, "lex", new TestException());
     test:assertEquals(log, [
         "a.syntaxError(tok,1,2,msg,nil)",
         "b.syntaxError(tok,1,2,msg,nil)",
@@ -104,7 +121,9 @@ function proxyListenerForwardsInOrder() {
         "a.reportAttemptingFullContext(4,5,8,null,0)",
         "b.reportAttemptingFullContext(4,5,8,null,0)",
         "a.reportContextSensitivity(4,6,9,2,0)",
-        "b.reportContextSensitivity(4,6,9,2,0)"
+        "b.reportContextSensitivity(4,6,9,2,0)",
+        "a.syntaxError(null,4,0,lex,e)",
+        "b.syntaxError(null,4,0,lex,e)"
     ]);
 
     // each listener is an ErrorListener
