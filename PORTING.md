@@ -5,7 +5,7 @@ Rules for mechanically porting the Go runtime to Ballerina, with Java as the sem
 Status: draft rules, revised after four external reviews (PORTING_REVIEW.md, PORTING_REVIEW_2.md, PORTING_REVIEW_3.md, PORTING_REVIEW_4.md). Most open questions were decided on 2026-11-30 (section 8). Items still marked **OPEN** need a decision before the code they affect is ported.
 
 Contents:
-1. Evidence: Ballerina 2201.14.2 experiments (E1 to E37)
+1. Evidence: Ballerina 2201.14.2 experiments (E1 to E42)
 2. Naming map
 3. Construct map
 4. Toolchain and runner facts
@@ -71,6 +71,11 @@ These programs were run on Ballerina 2201.14.2 (Swan Lake Update 14, language sp
 | E35 | `#` documentation comments | Once a function has a `#` doc comment, the compiler warns for every parameter without a `# + name - ...` line (`undocumented parameter 'a'`), for a missing `# + return - ...` (`undocumented return parameter`), and for a documented parameter that doesn't exist (`no such documentable parameter 'c'`). A function with no `#` comment, or with only `//` comments, gets no warning. Checked 2026-12-01, for the question of using `#` docs instead of Q9's `//` comments. |
 | E36 | Decoding bytes to text | `io:fileReadString` decodes malformed UTF-8 the way Java's `CharStreams.fromFileName` does, with the JVM's UTF-8 decoder: one U+FFFD per truncated prefix, and one for a 3-byte encoded surrogate (which Unicode's maximal-subpart rule would count as 3), so `61 E2 82 62` gives `61 FFFD 62`, the encoded surrogate `61 ED A0 80 62` gives `61 FFFD 62`, and a truncated `61 F0 9F 98` gives `61 FFFD`. A UTF-8 BOM is kept as U+FEFF, and a missing file returns an `io:Error`. Go's `bufio.ReadRune` gives one U+FFFD **per byte** in the first three cases (2, 3 and 3). `string:fromBytes` returns an error for any malformed input. Review PORTING_REVIEW_Q21.md compared 19 inputs across Java, Go and Ballerina; I re-checked these four and the missing file, 2026-12-01. |
 | E37 | `getCodePoint` on text with many non-BMP characters | Reading every code point of a string with `s.getCodePoint(i)` costs time linear in the number of non-BMP characters before `i`, so a full pass is quadratic: with 10% non-BMP characters, 50k code points took 0.11 s, 100k 0.23 s and 200k 0.88 s. `toCodePointInts()` and indexing the `int[]` took 0.005 to 0.011 s for the same strings, conversion included. On 1M ASCII characters, `getCodePoint` took 0.027 s and the `int[]` route 0.050 s. Found by review R-12to13-1 (which measured 26 s for 1M code points with 100k emoji); re-measured 2026-12-01. |
+| E38 | Tree shapes (`tree.go`) | A public `distinct` object type may declare a non-public method (`function errorNode();`, Go's marker), and classes in the module implement it. With `TerminalNode` and `ErrorNode` `distinct`, `is ErrorNode` is true for the error-node class (which includes `*ErrorNode` and delegates to a terminal node), false for the terminal-node class, and a class with all of `TerminalNode`'s members but no inclusion is neither. A method may pass `self` as an object-typed argument, and a base visitor that passes `virt is () ? self : virt` to `accept` reaches the derived visitor's methods once the derived `init` sets `self.base.virt = self`. Checked while porting `tree.go`, 2026-12-01. |
+| E39 | Narrowing by a loop condition | A local narrowed by `while x != ()` (or `!is ()`, or `!(x is ())`) can't be assigned inside a nested loop unless a `break` follows the assignment: `invalid attempt to assign a value to a variable narrowed outside the loop`. `while x !== ()` doesn't narrow, so the assignment compiles, and the body casts `<T>x` where it uses `x`. Found while porting `IterativeParseTreeWalker.Walk` (`tree.go:263-302`), 2026-12-01. |
+| E40 | A class returned by a method of an object type in the same type cycle | In the runtime package, declaring `ParserRuleContext.addTokenNode` to return the class `TerminalNodeImpl` (and `addErrorNode` to return `ErrorNodeImpl`), as Go does, made both classes stop being subtypes of `TerminalNode`, `ParseTree` and even `Tree`, including inside their own methods (`v.visitTerminal(self)`: `incompatible types: expected 'TerminalNode', found 'TerminalNodeImpl'`). The result depends on file order: with `parser_rule_context.bal` renamed to sort after `tree.bal`, the package compiled but the tests still failed. Making `TerminalNode`/`ErrorNode` non-distinct and filling out the `RecognitionException` stub did not help. Returning the object types `TerminalNode`/`ErrorNode` instead compiles cleanly. A one-file program and a two-file package with the same shape did **not** reproduce it, so the trigger is not fully known; it looks like a type-checker bug with classes inside a large recursive type cycle. Rule (section 3.5): object types return object types, not classes. Found while porting `parser_rule_context.go`, 2026-12-02. **Second case (2026-12-03):** with `ATNState.getATN()` returning the class `ATN` (Go's `*ATN`, which has no interface), and `ATN`'s fields typed as the state classes (`RuleStartState?[]`, `RuleStopState?[]`, `TokensStartState?[]`, `map<TokensStartState>`), the package compiled but in the tests `RuleStopState` was no longer a `Collectable` and `RuleStartState` no longer an `ATNState`. Typing those four fields with the object type `ATNState` made it compile and pass. A small package with the same shape (`e40c`) passed without the change. Rule (section 3.5): a class that an object type's method returns declares its fields with object types, not with classes that include an object type. **Reproduced (review R-14to21-3, re-checked 2026-12-03):** six-line single-file programs fail (`e40d`, `e40e`, `e40f`). The trigger needs a class `A` that includes an object type `I` and is resolved before a class `C` that appears in `I`'s method signatures, either as a **result or a parameter type**, or as the type of a field of a class in those signatures, while `C` has a field that leads back into the cycle (`TokImpl.parent: Ctx?`, `RuleStopState.base`). `C` then loses its own inclusions and stops being a subtype of every object type it includes. Moving `A` after `C` hides it, which is why it depends on file order; `distinct` makes no difference. The earlier small repros lacked the separate class `A`. Rules (section 3.5, broadened 2026-12-03 with approval): a class that includes an object type must not appear in an object type's method signature (the object type goes there instead), and a class that does appear, one that includes no object type (`Interval`, `IntervalSet`, `TokenSourceCharStreamPair`, `ATN`), must not have fields typed with a class that includes an object type. |
+| E41 | Type tests on classes with identical members | Classes are structural too: with two plain classes `PlainA` and `PlainB` that have the same fields and methods, `new PlainB() is PlainA` is true. Declared `distinct class`, the test is nominal (`DistB` is not `DistA`), and a distinct class still belongs to a non-distinct object type it includes (`is ATNState`). Checked while porting `atn_state.go`, whose `RuleStopState`, `BasicState` and `StarLoopbackState` have identical members, 2026-12-03. |
+| E42 | Nested `lock` statements, `return` inside `lock` | In non-isolated code, a function holding one `lock` statement can call a function that enters another `lock` statement without deadlocking, and `return` inside `lock` releases it (the program printed both results). `outer` is a keyword (`invalid token 'outer'` as a function name). Checked for `ATN.NextTokensNoContext`, which holds Go's `a.mu` for its whole body, 2026-12-03. |
 | T1 | Build and run cost | See section 4. |
 
 ---
@@ -199,6 +204,7 @@ Mapping:
 
 | Go / Java | Ballerina |
 |-----------|-----------|
+| Loop whose condition tests a local for nil (`for currentNode != nil`) while a nested loop assigns it (`tree.go:263-302`) | `while x !== () { ... }`, with `<T>x` where the body calls a method on `x`. A narrowing test (`!is ()`, `!= ()`) rejects the inner assignment (E39). Use the narrowing form whenever it compiles. (Added 2026-12-01.) |
 | Pointer or interface that may be nil | `T?`, tested with `x is ()` / `x !is ()`, which narrows the type **of a local variable only**. A field (`self.x`, `t.source.tokenSource`) is not narrowed (E22): copy it to a local first, `T? x = self.x; if x !is () { ... x ... }`, and write back to the field if the Go code assigns it. There is no `?.` on objects (E5a): write the explicit `if`. `?:` works. |
 | nil slice or map that Go tests with `== nil` | `T[]?` / `map<T>?`. Otherwise use a non-optional, initialised `[]` / `{}`. Go's `len(x)` and `range x` accept nil, but Ballerina rejects `.length()` and `foreach` on `T[]?`: narrow a local copy first (E22), e.g. `int n = x is () ? 0 : x.length();`. |
 | Struct fields | Every class field gets Go's zero value as its default (`0`, `""`, `false`, `()` for pointers and interfaces, `[]`/`{}` only where the previous row allows), because a field with no default must be set in `init` (E2b). A field holding a struct by value is initialised with that struct's constructor. |
@@ -206,7 +212,11 @@ Mapping:
 | Struct literal with field values as a package-level `var` initializer (`atn_deserialization_options.go:9`, `configuration.go:16`, `jcollect.go:592`, `prediction_context_cache.go:3`) | The module variable is initialized by a call to a module function `<goVarName>Literal()` with the first letter lower-cased (`BasePredictionContextEMPTY` → `basePredictionContextEMPTYLiteral()`), declared right after the variable, whose body applies the previous row and returns the object. A map or slice literal whose elements are struct literals (`jcollect.go:47`) is built whole inside the function the same way (changed 2026-12-01, approved; review R-2to11-9). Statements can't appear at module level, and an anonymous function can't be called inline (E33). Initializing in `init()` instead would change the initialization order (E18). An empty literal `&T{}` is just `new`. Record each one. (Added 2026-12-01.) |
 | Value struct with value-receiver methods: `Interval` (`interval_set.go:12-42`) is the only one; `ParseCancellationException` has value receivers but is used through pointers | A class whose instances are **never mutated once stored or shared**, because Go copies the struct on every assignment and Ballerina would share one object. Go mutates an `Interval` field in two places: `interval_set.go:103` writes through the slice (port as `self.intervals[k] = newInterval(v.'start, <old stop>)`, which is the same behaviour), and `interval_set.go:218` writes to a local copy, so in Go the write is lost (part of K19; follow the K19 decision, and never port it as a write to the shared object). |
 | Interface | Object type (structural). |
+| Interface method whose Go parameter or result is a concrete struct pointer (`ParserRuleContext.AddTokenNode() *TerminalNodeImpl`, `parser_rule_context.go:17-18`; `BlockStartState.setEndState(*BlockEndState)`, `atn_state.go:244`) | Declare that parameter or result as the object type the struct implements (`TerminalNode`, `ATNState`), in the object type and in every implementing class, and cast inside the implementation where the class is needed. A class in an object type's signature can break subtyping of that class across the package (E40). A class with no object type of its own (`Interval`, `IntervalSet`, `ATN`) stays, under the next rule. Record each case. (Added 2026-12-02; parameters added 2026-12-03, approved, review R-14to21-3.) |
+| Compile-time interface check `var _ I = &T{}` (`tree.go:59, 96, 108, 189`) | Kept as a `//` comment inside the class, right after the `*I` inclusion, which makes the compiler check the same thing. No D entry. (Added 2026-12-01.) |
 | Type assertion `x.(T)` | `<T>x` (panics on failure, as Go does). |
+| Fields of a struct that appears in an interface method's signature, as a parameter or result (`ATN`, in `ATNState.GetATN()` and `SetATN(*ATN)`; its `ruleToStartState []*RuleStartState`) | Type every field whose class includes an object type with that object type instead (`ATNState?[]`), and cast where Go uses the class (`<RuleStartState>`); assign class fields through a local, since a cast can't be assigned to. Fields of classes that include no object type (`Interval[]` in `IntervalSet`) may stay. Class-typed fields there can break subtyping of those classes (E40). Record each case. (Added 2026-12-03; parameters added 2026-12-03, approved, review R-14to21-3.) |
+| A struct whose pointer type Go tests with `x.(*T)` or a type switch (`*RuleStopState`, `atn_state.go`) | `distinct class T`, when another class in the same family has, or could have, the same members: a plain class is structural, so `is T` would also be true for those (E41). Record each family. (Added 2026-12-03.) |
 | `v, ok := x.(T)` / type switch | `if x is T { ... } else if x is U { ... }` chains. A type switch with `default:` first (`error_strategy.go:105`) puts the default in the final `else`. |
 | Pointer equality `a == b` on objects | `a === b` (`==` is not defined on objects, E5a). |
 | `&s1[0] == &s2[0]` (same backing array, `utils.go:347, 372`) | `s1 === s2`. |
@@ -369,7 +379,7 @@ Numbered in the order they were raised. Q1 to Q11 and Q20 to Q23 are design deci
 
 ### Open
 
-- **Q2 (generated code only) Replacement for embedding.** Pattern 1 is decided for the runtime (below). Still to decide for generated code: (a) delegate the whole Parser surface from each generated parser, or add a `virt` field to `BaseParser` (a deviation) and pass `self.base`; likewise for generated lexers, which embed `*antlr.BaseLexer` (Go.stg:1487) and are needed first (phase 3a in PORT_ORDER.md), although `BaseLexer` already has Go's `Virt`; (b) how generated `<Rule>Context` classes avoid about 30 delegations each. Before deciding, I suggest measuring a T1-style build with a realistic generated parser.
+- **Q2 (generated code only) Replacement for embedding.** Pattern 1 is decided for the runtime (below). Still to decide for generated code: (a) delegate the whole Parser surface from each generated parser, or add a `virt` field to `BaseParser` (a deviation) and pass `self.base`; likewise for generated lexers, which embed `*antlr.BaseLexer` (Go.stg:1487) and are needed first (phase 3a in PORT_ORDER.md), although `BaseLexer` already has Go's `Virt`; (b) how generated `<Rule>Context` classes avoid about 30 delegations each. Before deciding, I suggest measuring a T1-style build with a realistic generated parser. Constraints from the `virt` back-pointers (D44, D50; review R-14to21, judgment call a), whichever option is chosen: (1) embedding can be two levels deep (an alt-label context over its rule context over `BaseParserRuleContext`; a `contextSuperClass`; a user visitor over `Base<Grammar>Visitor` over `BaseParseTreeVisitor`), so the outermost constructor must be able to set the innermost `virt`; (2) an alt-label constructor must set `virt` before it calls `copyFrom`, which reparents error nodes to `virtOrSelf()`; (3) `BaseParseTreeVisitor`'s hooks (`defaultResult`, `aggregateResult`, `shouldVisitNextChild`) are called on `self`, so a derived visitor can't override them unless `virt`'s type gains them.
 - **Q3b Lexer panic payload.** `LexerNoViableAltException` holds mutable objects, which an error can't carry (E3a). Options: (a) store the exception object on the lexer, `panic` a `distinct` sentinel error, `trap` it in `safeMatch`, and re-panic anything else (Go structure); (b) the reviewer's preference: return `int|LexerNoViableAltError` and propagate with `check` across the 2–3 frames from `LexerATNSimulator.Match` (a deviation; avoids catching unrelated runtime panics, and is faster per E3b-6). No recommendation yet; (a) is closer to Go.
 - **Q14 `CustomDescriptors.java:153` (skip-list approval).** `AtnStatesSizeMoreThan65535` lists skipped targets in code: `{"CSharp", "Python3", "Go", "PHP", "Swift", "JavaScript", "TypeScript", "Dart"}`. This counts as a [skip] list. Ballerina is not added now. If the test fails for Ballerina, adding it needs your separate approval.
 - **Q22 Generated-code names.** Field/method collisions in generated contexts (`expr` field vs `expr()` method), and grammar names that are Ballerina keywords (escaping in `BallerinaTarget`'s reserved-word set). Needs a rule before Ballerina.stg is written.
@@ -774,6 +784,438 @@ Decided 2026-11-30 unless dated otherwise, accepting the recommendations as writ
 - Reason: D40 departs from Go
 - Behaviour impact: none (not part of the built package)
 
+### D42: TerminalNodeImpl.String becomes toString
+- Go: `runtime/Go/antlr/v4/tree.go:167` `(*TerminalNodeImpl).String`
+- Java: n/a
+- Ballerina: `runtime/Ballerina/tree.bal` `TerminalNodeImpl.toString`, `ErrorNodeImpl.toString`
+- Kind: naming
+- Change: Renamed per Q7; `ErrorNodeImpl` delegates it, as Go promotes it.
+- Reason: Q7, E12
+- Behaviour impact: none
+
+### D43: TerminalNode and ErrorNode are distinct
+- Go: `runtime/Go/antlr/v4/tree.go:39-48` `TerminalNode`, `ErrorNode`
+- Java: n/a (Java's interfaces are nominal)
+- Ballerina: `runtime/Ballerina/tree.bal` `TerminalNode`, `ErrorNode`
+- Kind: language
+- Change: Both object types are `distinct`, so `is TerminalNode` and `is ErrorNode` (the walkers' type switches) test membership by inclusion, not by members. Go's `errorNode()` marker is kept as a non-public method. The hierarchy is a chain (`ErrorNode` includes `TerminalNode`, which includes the non-distinct `ParseTree`), so there is no diamond (E11).
+- Reason: Q6, E2e, E38
+- Behaviour impact: none; a rule context can't pass as a terminal node by having the same methods
+
+### D44: BaseParseTreeVisitor follows Java's AbstractParseTreeVisitor
+- Go: `runtime/Go/antlr/v4/tree.go:57-64` `BaseParseTreeVisitor`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/tree/AbstractParseTreeVisitor.java`
+- Ballerina: `runtime/Ballerina/tree.bal` `BaseParseTreeVisitor`
+- Kind: java-over-go
+- Change: A new public field `virt` (`ParseTreeVisitor?`) names the most-derived visitor; `visit` and `visitChildren` pass it, or `self` when it is unset, to `accept`, where Go passed the embedded base. `visitChildren` is Java's loop instead of Go's `return nil`, and Java's hooks `defaultResult`, `aggregateResult` and `shouldVisitNextChild` are added as public methods with Java's default bodies and comments; `visitTerminal` and `visitErrorNode` return `defaultResult()`. The hooks are called on `self`, so a derived visitor can't override them yet; that, and how generated visitors set `virt`, are decided with Q2.
+- Reason: K27, K45
+- Behaviour impact: a visitor's inherited `visit` reaches its own `visit<Rule>` methods, and `visitChildren` returns the last child's result, as in Java; in Go both ended at the base and returned nil. No test uses a visitor. Checked in `tests/tree_test.bal` (D47).
+
+### D45: TerminalNodeImpl.setParent accepts nil
+- Go: `runtime/Go/antlr/v4/tree.go:139-141` `(*TerminalNodeImpl).SetParent`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/tree/TerminalNodeImpl.java` `setParent`
+- Ballerina: `runtime/Ballerina/tree.bal` `TerminalNodeImpl.setParent`
+- Kind: java-over-go
+- Change: A nil argument sets the parent to `()`; otherwise the argument is cast to `RuleContext`, as in Go. Go's type assertion panicked on nil.
+- Reason: K46
+- Behaviour impact: none through the runtime: Go never calls it on a terminal node, and the one Ballerina caller, `copyFrom` (D52), always passes a context. Checked in D47's test.
+
+### D46: IterativeParseTreeWalker's embedded walker and loop
+- Go: `runtime/Go/antlr/v4/tree.go:248-304` `IterativeParseTreeWalker`, `NewIterativeParseTreeWalker`, `Walk`
+- Java: n/a
+- Ballerina: `runtime/Ballerina/tree.bal` `IterativeParseTreeWalker`
+- Kind: language
+- Change: The embedded `*ParseTreeWalker` becomes `ParseTreeWalker base = new;` instead of Go's nil, because `new(IterativeParseTreeWalker)` leaves it nil and Go then calls `EnterRule`/`ExitRule` on the nil pointer, which works only because those methods don't read the receiver; Ballerina can't call a method on `()`. The outer loop tests `currentNode !== ()` and casts where it calls methods, because the inner loop assigns `currentNode` (E39).
+- Reason: section 3.2 (Pattern 1), E39
+- Behaviour impact: none
+
+### D47: tests/tree_test.bal
+- Go: n/a
+- Java: `runtime/Ballerina/experiments/ref/TreeCheck.java` (local only) printed the expected values
+- Ballerina: `runtime/Ballerina/tests/tree_test.bal`
+- Kind: added
+- Change: Checks of terminal and error nodes (text, `<EOF>`, source interval, a nil symbol, `setParent(())`, the distinct type tests, and, added after review R-14to21-9, `getChildren` and the `setChildren` panic) and of the visitor (dispatch to a derived visitor through `virt`, `visitChildren`'s last-child result, a rule with no children, the base visitor's nil results) against Java's `TerminalNodeImpl`, `ErrorNodeImpl` and `AbstractParseTreeVisitor`. A small `FakeRuleNode` stands in for `ParserRuleContext` until `parser_rule_context.go` is ported. The walkers are left for that file's test, since they need real rule contexts.
+- Reason: D44 and D45 depart from Go, and a terminal node's text is what parse-tree tests print
+- Behaviour impact: none (not part of the built package)
+
+### D48: String(ruleNames, stop) becomes toString(ruleNames, stop)
+- Go: `runtime/Go/antlr/v4/rule_context.go:39` `RuleContext.String`, `runtime/Go/antlr/v4/parser_rule_context.go:324` `(*BaseParserRuleContext).String`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/RuleContext.java` `toString(List<String>, RuleContext)`
+- Ballerina: `runtime/Ballerina/rule_context.bal` `RuleContext.toString`, `runtime/Ballerina/parser_rule_context.bal` `BaseParserRuleContext.toString`, `BaseInterpreterRuleContext.toString`
+- Kind: naming
+- Change: Renamed per Q7, with the same parameters (`string[]? ruleNames`, `RuleContext? stop`).
+- Reason: Q7, E30
+- Behaviour impact: none; `value:toString` and `io:println` ignore it (E30)
+
+### D49: getChild(ctxType, i) becomes getTypedChild
+- Go: `runtime/Go/antlr/v4/parser_rule_context.go:258` `(*BaseParserRuleContext).getChild`
+- Java: n/a
+- Ballerina: `runtime/Ballerina/parser_rule_context.bal` `BaseParserRuleContext.getTypedChild`, `BaseInterpreterRuleContext.getTypedChild`
+- Kind: naming
+- Change: Renamed per Q7, since it clashes with `getChild(i)` once the first letter is lower-cased.
+- Reason: Q7, E7 (collisions)
+- Behaviour impact: none (module-private)
+
+### D50: BaseParserRuleContext hands out its most-derived context
+- Go: `runtime/Go/antlr/v4/parser_rule_context.go:151, 159, 191, 195, 199, 255, 326` (`prc`)
+- Java: `runtime/Java/src/org/antlr/v4/runtime/ParserRuleContext.java`, `RuleContext.java` (`this`)
+- Ballerina: `runtime/Ballerina/parser_rule_context.bal` `BaseParserRuleContext.virt`, `virtOrSelf`, `addTokenNode`, `addErrorNode`, `copyFrom`, `toStringTree`, `getRuleContext`, `accept`, `getPayload`, `toString`; `newBaseInterpreterRuleContext`
+- Kind: java-over-go
+- Change: A new public field `virt` (`ParserRuleContext?`) and a module-private helper `virtOrSelf()`, which returns `virt` when set, else `self`. Every place where Go hands out `prc` uses it: the parent of a new terminal or error node (and of the error nodes `copyFrom` copies, D52), the tree passed to `treesStringTree`, the results of `getRuleContext` and `getPayload`, the context passed to `visitChildren`, and the first context `toString` walks from. `newBaseInterpreterRuleContext` sets `virt` to the new interpreter context, as Java's `this` would be. Generated contexts must set `virt` before they call `copyFrom` or add children; how they do it is decided with Q2.
+- Reason: K47 (decided 2026-12-02); K24 is fixed by the same field once `trees.go` is ported
+- Behaviour impact: a node's parent, a context's payload and its rule context are the generated context itself, as in Java, so identity tests (`===`, the tree-shape check in every parser test) hold. Go's test driver got the same result by comparing struct addresses. Checked in D59's test.
+
+### D51: initBaseParserRuleContext stores the given invoking state
+- Go: `runtime/Go/antlr/v4/parser_rule_context.go:56-60` `InitBaseParserRuleContext`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/RuleContext.java` `RuleContext(RuleContext, int)`
+- Ballerina: `runtime/Ballerina/parser_rule_context.bal` `initBaseParserRuleContext`
+- Kind: java-over-go
+- Change: `prc.invokingState = invokingStateNumber` replaces Go's `if parent == nil { -1 } else { invokingStateNumber }`. Go's comment ("If parent is nil, b should be -1") is kept.
+- Reason: K48 (decided 2026-12-02)
+- Behaviour impact: none through generated code, which passes -1 with a nil parent; a direct call with a nil parent and another state keeps that state, as in Java. Checked in D59's test.
+
+### D52: copyFrom copies error nodes
+- Go: `runtime/Go/antlr/v4/parser_rule_context.go:85-92` `CopyFrom`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/ParserRuleContext.java` `copyFrom`
+- Ballerina: `runtime/Ballerina/parser_rule_context.bal` `BaseParserRuleContext.copyFrom`
+- Kind: java-over-go
+- Change: The body is Java's, with its comments: when the source has children, the target gets a new list holding the source's error nodes, each reparented to the target (`virtOrSelf()`, D50) and added through `addTerminalNodeChild`. When the source has none, `children` is left alone, where Go set it to nil.
+- Reason: K15
+- Behaviour impact: error nodes added before an alternative label is chosen stay in the tree, as in Java (probably the cause of Go's `ParseTrees/ExtraTokensAndAltLabels` skip, Q15). Checked in D59's test.
+
+### D53: getChild checks both bounds
+- Go: `runtime/Go/antlr/v4/parser_rule_context.go:163-169` `GetChild`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/ParserRuleContext.java` `getChild(int)`
+- Ballerina: `runtime/Ballerina/parser_rule_context.bal` `BaseParserRuleContext.getChild`
+- Kind: java-over-go
+- Change: The condition is `i >= 0 && i < children.length()`, where Go tested `len(children) >= i` and so indexed out of range for `i == len` or a negative `i`.
+- Reason: K2
+- Behaviour impact: an out-of-range index returns `()`, as in Java, where Go panicked. Checked in D59's test.
+
+### D54: getChildOfType uses a subtype test
+- Go: `runtime/Go/antlr/v4/parser_rule_context.go:171-188` `GetChildOfType` (`reflect.TypeOf(child) == childType`)
+- Java: `runtime/Java/src/org/antlr/v4/runtime/ParserRuleContext.java` `getChild(Class, int)` (`isInstance`)
+- Ballerina: `runtime/Ballerina/parser_rule_context.bal` `BaseParserRuleContext.getChildOfType`
+- Kind: java-over-go
+- Change: `childType` is a `typedesc<RuleContext>?`, and a child matches when `value:ensureType(child, childType)` succeeds, i.e. when it is a subtype, where Go tested the exact type.
+- Reason: Q20, E8, E21
+- Behaviour impact: a child of a subclass of the requested type matches, as in Java. Nothing in the runtime or Go.stg calls it.
+
+### D55: getSourceInterval for a missing or earlier stop token
+- Go: `runtime/Go/antlr/v4/parser_rule_context.go:310-316` `GetSourceInterval`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/ParserRuleContext.java` `getSourceInterval`
+- Ballerina: `runtime/Ballerina/parser_rule_context.bal` `BaseParserRuleContext.getSourceInterval`
+- Kind: java-over-go
+- Change: Java's body: no start token gives `TreeInvalidInterval`; no stop token, or a stop token before the start token, gives the empty interval `start..start-1`; otherwise `start..stop`. Go returned `TreeInvalidInterval` whenever either token was missing.
+- Reason: K18
+- Behaviour impact: rules that match nothing report an empty interval at their start, as in Java. Checked in D59's test.
+
+### D56: removeLastChild on an empty list panics
+- Go: `runtime/Go/antlr/v4/parser_rule_context.go:141-145` `RemoveLastChild`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/ParserRuleContext.java` `removeLastChild`
+- Ballerina: `runtime/Ballerina/parser_rule_context.bal` `BaseParserRuleContext.removeLastChild`
+- Kind: java-over-go
+- Change: The test is only for nil, as in Java, so `pop()` on an empty list panics; Go also tested `len > 0` and did nothing.
+- Reason: K50 (decided 2026-12-02)
+- Behaviour impact: none through `EnterOuterAlt`, which always has a child to remove. Checked in D59's test.
+
+### D57: addTokenNode and addErrorNode return the node object types
+- Go: `runtime/Go/antlr/v4/parser_rule_context.go:17-18, 147, 156` `AddTokenNode(token Token) *TerminalNodeImpl`, `AddErrorNode(badToken Token) *ErrorNodeImpl`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/Parser.java` `createTerminalNode`, `createErrorNode` (return `TerminalNode`, `ErrorNode`)
+- Ballerina: `runtime/Ballerina/parser_rule_context.bal` `ParserRuleContext.addTokenNode`, `addErrorNode` (and the two classes' implementations)
+- Kind: language
+- Change: The results are `TerminalNode` and `ErrorNode` instead of the classes `TerminalNodeImpl` and `ErrorNodeImpl`. The bodies still build the concrete classes.
+- Reason: E40 (section 3.5 rule added 2026-12-02)
+- Behaviour impact: none; Go's callers (`parser.go:162, 195, 423, 431`) ignore the node or only pass it on to a listener. A caller that needs the class must cast.
+
+### D58: getChildren returns an empty list for nil children
+- Go: `runtime/Go/antlr/v4/parser_rule_context.go:81-83` `GetChildren`; `runtime/Go/antlr/v4/tree.go:19, 123-125` `Tree.GetChildren`, `(*TerminalNodeImpl).GetChildren`
+- Java: n/a (Java exposes the `children` field, which can be null)
+- Ballerina: `runtime/Ballerina/parser_rule_context.bal` `BaseParserRuleContext.getChildren`, `BaseInterpreterRuleContext.getChildren`; `runtime/Ballerina/tree.bal` `Tree.getChildren`, `TerminalNodeImpl.getChildren`, `ErrorNodeImpl.getChildren`
+- Kind: language
+- Change: `Tree.getChildren()` returns a non-optional `Tree[]`. `BaseParserRuleContext` returns `self.children ?: []` (the field stays `Tree[]?`, since Go tests it for nil), and `TerminalNodeImpl` returns `[]`; Go returned a nil slice in both. (Extended after review R-14to21-5.)
+- Reason: section 3.5 (nil slices); Go's only callers range over the result (Go.stg:982, 999, 1024), which treats nil and empty alike
+- Behaviour impact: none
+
+### D59: tests/parser_rule_context_test.bal
+- Go: n/a
+- Java: `runtime/Ballerina/experiments/ref/PrcCheck.java` (local only) printed the expected values
+- Ballerina: `runtime/Ballerina/tests/parser_rule_context_test.bal`
+- Kind: added
+- Change: Checks of `toString` with and without rule names and stop contexts (including Java's trailing space before a stop context), a root's invoking state, `getText`, `getChild` bounds, `getToken`/`getTokens`, `getSourceInterval`, `copyFrom`, `removeLastChild`, `getTypedRuleContext(s)`, the recursive and iterative walkers, and, with a derived context that sets `virt`, that nodes, payload and rule context are the derived context. Added after review R-14to21-9: interpreter contexts built from a nil root (K55, D87), walks over several subtrees and over `()`, `getChildOfType` (D54), `copyFrom` onto a context that has children, and `addChild(())` (K49). Expected values from Java's `ParserRuleContext`, `InterpreterRuleContext` and walkers.
+- Reason: D50 to D56 depart from Go, and the walkers' order and `toString` text reach test output
+- Behaviour impact: none (not part of the built package)
+
+### D60: jcollect collections without generics
+- Go: `runtime/Go/antlr/v4/jcollect.go:15-23, 116-397` `Collectable[T]`, `Comparator[T]`, `JStore[T, C]`, `entry[K, V]`, `JMap[K, V, C]`
+- Java: n/a (Java uses `Array2DHashSet`, `FlexibleHashMap` and `HashMap` with `EqualityComparator`)
+- Ballerina: `runtime/Ballerina/jcollect.bal` `Collectable`, `Comparator`, `JStore`, `entry`, `JMap`
+- Kind: language
+- Change: The type parameters are dropped: values, keys and comparator arguments are `any`, Go's `(T, bool)` results are `[any, boolean]` tuples, and callers cast. Buckets are `map<any[]>` (`map<entry[]>` for `JMap`) keyed by `hash.toString()`. `Collectable.equals` takes `Collectable?`, since Go's interface argument can hold a nil pointer (`utils.go:376`). `Comparator.Equals2`'s unnamed parameters take the implementations' names `o1`, `o2`. Also (review R-14to21-5): `JPCMap.store`, a pointer in Go, is a non-optional `JMap` initialised with `new`, since `newJPCMap` always sets it; `dHash` keeps Go's 64-bit `k1.cachedHash*31 + k2.cachedHash`, which can't overflow for 32-bit hashes and is used only as a bucket key in `JPCMap2`, which Go never constructs.
+- Reason: Q4, E5b
+- Behaviour impact: none. `values()`, `each()` and `sortedSlice()` see buckets in Ballerina's insertion order where Go's map order is random; callers whose output depends on that order are checked when they are ported (section 3.5).
+
+### D61: statistics code left out of jcollect
+- Go: `runtime/Go/antlr/v4/jcollect.go` every `if collectStats { ... }` block, the `stats *JStatRec` fields, the `runtime/debug` import, and the locals `hClash`, which only the stats blocks read
+- Java: n/a
+- Ballerina: `runtime/Ballerina/jcollect.bal`
+- Kind: dropped
+- Change: Left out as Q17 decides. `JPCMap.Put` keeps only the `else` body of its stats `if` (a new map with `PredictionContextCacheCollection`, `"map entry"`). The constructors keep their `cType` and `desc` parameters, now unused.
+- Reason: Q17, D4
+- Behaviour impact: none (Go's default build compiles the same paths)
+
+### D62: JStore and JMap len fields renamed
+- Go: `runtime/Go/antlr/v4/jcollect.go:118, 276` field `len`
+- Java: n/a
+- Ballerina: `runtime/Ballerina/jcollect.bal` `JStore.len_`, `JMap.len_`
+- Kind: naming
+- Change: Trailing underscore, because the field clashes with the `len()` method once `Len` is lower-cased. E7's list of clashes missed these two (generic types). `VisitRecord.len` has no such method and keeps its name.
+- Reason: Q7, E7 (collisions)
+- Behaviour impact: none (unexported)
+
+### D63: JMap.put overwrites and clear resets the length
+- Go: `runtime/Go/antlr/v4/jcollect.go:300-339, 395-397` `JMap.Put`, `JMap.Clear`
+- Java: `java.util.HashMap.put`, `clear`
+- Ballerina: `runtime/Ballerina/jcollect.bal` `JMap.put`, `JMap.clear`
+- Kind: java-over-go
+- Change: For an existing key, `put` stores the new value (the key object stays) and still returns the old value with `true`. `clear` also sets `len_` to 0.
+- Reason: K27
+- Behaviour impact: a second `put` for an equal key replaces the value, as in Java; Go kept the first. Go's callers only `Put` after a failed `Get`, except `JPCMap.Put`'s inner map (the merge cache), whose repeated values would be equal. Checked in D66's test.
+
+### D64: JMap.delete removes by index
+- Go: `runtime/Go/antlr/v4/jcollect.go:388` `m.store[kh] = append(m.store[kh][:i], m.store[kh][i+1:]...)`
+- Java: n/a
+- Ballerina: `runtime/Ballerina/jcollect.bal` `JMap.delete`
+- Kind: language
+- Change: The splice becomes `bucket.remove(i)`, which removes the element from the bucket array in place. When the bucket is then empty, its key is deleted from the map (`removeIfHasKey`), where Go leaves an empty slice; `JStore.remove` (D81) does the same (review R-14to21-1).
+- Reason: section 3.5 (splices are recorded); without the deletion, a value put back later under the same hash would return to the bucket's old place in Ballerina's insertion-ordered map instead of going last, which broke D85's order
+- Behaviour impact: none in Go's terms (Go's map order is random); `values()` order stays insertion order. Checked in D66's test.
+
+### D65: VisitRecord, its pool and the package-level literals
+- Go: `runtime/Go/antlr/v4/jcollect.go:47, 581-684` `CollectionDescriptors`, `VisitRecord`, `VisitList`, `visitListPool`, `NewVisitRecord`, `Release`
+- Java: `java.util.IdentityHashMap`, as `ATNSimulator.getCachedContext` uses it
+- Ballerina: `runtime/Ballerina/jcollect.bal` `collectionDescriptorsLiteral`, `VisitRecord`, `VisitList`, `visitListPoolLiteral`, `newVisitRecord`
+- Kind: language
+- Change: `VisitRecord.store`, Go's `map[*PredictionContext]*PredictionContext`, is a `map<PredictionContext?>` keyed by the key's `id` field (section 3.5, `map[*X]Y`); `prediction_context.go` must give every context a distinct `id` (stubbed until then). `VisitList.cache`, a `container/list`, is a `VisitRecord[]` used as a queue (`push`, `shift`), and its `lock RWMutex` field is dropped: the two places that locked it use `lock { }` statements over the same regions. `Release` sets `store` to `{}` rather than nil. `CollectionDescriptors` and `visitListPool` are built by `<var>Literal()` functions, each descriptor in its own `do { }` block. Also (review R-14to21-5): `NewVisitRecord`'s `defer visitListPool.lock.Unlock()` (`jcollect.go:605`) is covered by the `lock { }` statement, which releases on every exit; `VisitRecord.get` and `put` take a non-optional key, where Go's map accepts a nil pointer (the only caller, `getCachedBasePredictionContext`, passes contexts).
+- Reason: section 3.5 (identity maps, `container/list`, package-level struct literals), Q17 (mutexes)
+- Behaviour impact: none. A `Put` on a released record works instead of panicking on Go's nil map; nothing does that.
+
+### D66: tests/jcollect_test.bal
+- Go: n/a
+- Java: `runtime/Ballerina/experiments/ref/CollCheck.java` (local only) printed the expected values
+- Ballerina: `runtime/Ballerina/tests/jcollect_test.bal`
+- Kind: added
+- Change: Checks of `JMap` (put, overwrite, get, delete, clear) and `JStore` (put returning the existing value, contains, values, sortedSlice) with colliding keys, against Java's `HashMap` and `Array2DHashSet`, and of `VisitRecord` as an identity map reused through the pool. Added after review R-14to21-1 and R-14to21-9: emptied buckets are deleted by `JStore.remove` and `JMap.delete` (a value put back goes last), `JStore.get` on a miss, `each`, `newJStore(())`, and two records reused through the pool in order. `visitRecordIsAnIdentityMap` still uses the stubbed `PredictionContext` (only its `id` field) until `prediction_context.go` (file 22) replaces it.
+- Reason: D63 departs from Go
+- Behaviour impact: none (not part of the built package)
+
+### D67: concrete ATN state classes are distinct
+- Go: `runtime/Go/antlr/v4/atn_state.go:185-461` `BasicState`, `BasicBlockStartState`, `BlockEndState`, `RuleStopState`, `RuleStartState`, `PlusLoopbackState`, `PlusBlockStartState`, `StarBlockStartState`, `StarLoopbackState`, `StarLoopEntryState`, `LoopEndState`, `TokensStartState`
+- Java: n/a (Java's classes are nominal)
+- Ballerina: `runtime/Ballerina/atn_state.bal`, the same twelve classes
+- Kind: language
+- Change: Each is a `distinct class`. Go tests them with `x.(*T)` and type switches (`atn_deserializer.go:484-535`, `ll1_analyzer.go`, the simulators), and several have identical members (`BasicState`, `RuleStopState`, `StarLoopbackState`; `PlusLoopbackState`, `TokensStartState`; `BasicBlockStartState`, `StarBlockStartState`), so plain classes would pass each other's tests. The object types `ATNState`, `DecisionState` and `BlockStartState` stay non-distinct: their members already tell them apart, and each class includes only one of them (no diamond, E11). The base classes `BaseATNState`, `BaseDecisionState` and `BaseBlockStartState` are never type-tested and stay plain.
+- Reason: Q6, E41 (section 3.5 rule added 2026-12-03)
+- Behaviour impact: none; type tests give Go's results
+
+### D68: addTransition follows Java
+- Go: `runtime/Go/antlr/v4/atn_state.go:152-183` `(*BaseATNState).AddTransition`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/ATNState.java` `addTransition(int, Transition)`
+- Ballerina: `runtime/Ballerina/atn_state.bal` `BaseATNState.addTransition`
+- Kind: java-over-go
+- Change: The mixed-transitions warning goes to stderr (`io:fprint(io:stderr, ...)`), where Go wrote it to `os.Stdin`. Java's duplicate check is live code: a transition to the same target state with an equal label, or an epsilon transition to the same target as an existing epsilon one, is not added. Go's commented-out version of the check and its TODO are dropped with it; the TODO on the insertion splice stays.
+- Reason: K7
+- Behaviour impact: duplicate transitions are skipped and the warning reaches stderr, as in Java. A valid serialized ATN produces neither (Java's test runs would show the warning in their expected errors otherwise).
+
+### D69: concrete decision states start with decision -1
+- Go: `runtime/Go/antlr/v4/atn_state.go:277-288, 346-355, 366-377, 386-397, 420-430, 452-461`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/DecisionState.java` `decision = -1`
+- Ballerina: `runtime/Ballerina/atn_state.bal` `newBasicBlockStartState`, `newPlusLoopbackState`, `newPlusBlockStartState`, `newStarBlockStartState`, `newStarLoopEntryState`, `newTokensStartState`
+- Kind: java-over-go
+- Change: Each sets `decision = -1` (marked `// K51`), where Go's literal left it at 0.
+- Reason: K51 (decided 2026-12-03)
+- Behaviour impact: only for a corrupt serialized ATN, which `verifyATN` now rejects as Java does
+
+### D70: getEndState returns ATNState
+- Go: `runtime/Go/antlr/v4/atn_state.go:243, 265` `getEndState() *BlockEndState`
+- Java: n/a (Java reads the `endState` field)
+- Ballerina: `runtime/Ballerina/atn_state.bal` `BlockStartState.getEndState` and its implementations
+- Kind: language
+- Change: The result type is `ATNState?` instead of the class `BlockEndState`; callers that need the class cast. Since review R-14to21-3, `setEndState` (`atn_state.go:244, 269`) also takes `ATNState?` and stores `<BlockEndState?>b`, so a non-`BlockEndState` panics as Go's static type would forbid; the field keeps the class type.
+- Reason: E40 (section 3.5 rule, broadened 2026-12-03 to parameters)
+- Behaviour impact: none
+
+### D71: ATN state String becomes toString
+- Go: `runtime/Go/antlr/v4/atn_state.go:56, 136` `ATNState.String`, `(*BaseATNState).String`
+- Java: n/a
+- Ballerina: `runtime/Ballerina/atn_state.bal` `ATNState.toString` and every implementation
+- Kind: naming
+- Change: Renamed per Q7.
+- Reason: Q7, E12
+- Behaviour impact: none
+
+### D72: transition insertion splice
+- Go: `runtime/Go/antlr/v4/atn_state.go:177` `append(as.transitions[:index], append([]Transition{trans}, as.transitions[index:]...)...)`
+- Java: `ATNState.addTransition` `transitions.add(index, e)`
+- Ballerina: `runtime/Ballerina/atn_state.bal` `BaseATNState.addTransition`
+- Kind: language
+- Change: The splice becomes `[...transitions.slice(0, index), trans, ...transitions.slice(index)]`, which builds a new array. Go's inner `append` also copies the tail before the outer one writes it back, so the result is the same insertion.
+- Reason: section 3.5 (splices are recorded)
+- Behaviour impact: none
+
+### D73: transition classes are distinct, String becomes toString
+- Go: `runtime/Go/antlr/v4/transition.go:133-439` the ten concrete transition structs and their `String` methods
+- Java: n/a
+- Ballerina: `runtime/Ballerina/transition.bal` `AtomTransition`, `RuleTransition`, `EpsilonTransition`, `RangeTransition`, `PredicateTransition`, `ActionTransition`, `SetTransition`, `NotSetTransition`, `WildcardTransition`, `PrecedencePredicateTransition`
+- Kind: language
+- Change: Each is a `distinct class`, since Go tests them with `t.(*RuleTransition)` and the like, and `SetTransition` and `WildcardTransition` have identical members, so plain classes would pass each other's tests (`NotSetTransition`, which embeds `SetTransition`, differs by its `base` field). `AbstractPredicateTransition` stays a non-distinct object type: its marker method already tells it apart. The nine `String` methods (`RuleTransition` has none) become `toString` (Q7).
+- Reason: Q6, E41, Q7, E12
+- Behaviour impact: none; a `NotSetTransition` is not a `SetTransition`, as in Go (Java's `instanceof` would say it is, but no Go caller tests for `*SetTransition`)
+
+### D74: transition constructors reject a nil target
+- Go: `runtime/Go/antlr/v4/transition.go:137-427` the concrete `New...Transition` functions and `NewBasePredicateTransition`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/Transition.java` `Transition(ATNState)`
+- Ballerina: `runtime/Ballerina/transition.bal` the same constructors
+- Kind: java-over-go
+- Change: Each starts with `if target is () { panic error("target cannot be nil."); }` (marked `// K52`), Go's message from `NewBaseTransition`; Go's literals accepted nil.
+- Reason: K52 (decided 2026-12-03)
+- Behaviour impact: only for a corrupt serialized ATN or direct use, which now fails at construction as in Java. Checked in D75's test.
+
+### D75: tests/atn_state_test.bal
+- Go: n/a
+- Java: `runtime/Ballerina/experiments/ref/AtnStateCheck.java` (local only) printed the expected values
+- Ballerina: `runtime/Ballerina/tests/atn_state_test.bal`
+- Kind: added
+- Change: Checks of `addTransition` (duplicate epsilon, atom and equal-label range transitions, insertion at an index, the epsilon-only flag), state equality and text, the decision numbers and state types of new states, the distinct type tests, and every transition's text (including a non-BMP range), epsilon flag, serialization type, label and `matches` results, plus a nil target, against Java's classes. Added after review R-14to21-8: the distinct transition tests (`SetTransition` vs `WildcardTransition`, `NotSetTransition` not a `SetTransition`, the predicate marker), a non-BMP range match, a `NotSetTransition` with a nil set, and a rule transition with a nil start or follow state.
+- Reason: D68, D69 and D74 depart from Go, and D67 and D73 change how type tests work
+- Behaviour impact: none (not part of the built package)
+
+### D76: RangeTransition.toString code points
+- Go: `runtime/Go/antlr/v4/transition.go:241-249` `sb.WriteRune(rune(t.start))`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/RangeTransition.java` `toString` `appendCodePoint(from)`
+- Ballerina: `runtime/Ballerina/transition.bal` `RangeTransition.toString`
+- Kind: language
+- Change: `stringFromRune`, which gives Go's U+FFFD for an invalid code point (section 3.4). Java writes a lone surrogate for U+D800 to U+DFFF and throws for a negative value or one above U+10FFFF.
+- Reason: section 3.4 (`string(r)` rule), E4, E32
+- Behaviour impact: only in debug text for a range that holds surrogates or EOF
+
+### D77: ATN's state fields use the ATNState object type
+- Go: `runtime/Go/antlr/v4/atn.go:37-45` `modeNameToStartState map[string]*TokensStartState`, `modeToStartState []*TokensStartState`, `ruleToStartState []*RuleStartState`, `ruleToStopState []*RuleStopState`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/ATN.java` (the same fields, typed with the classes)
+- Ballerina: `runtime/Ballerina/atn.bal` `ATN.modeNameToStartState` (`map<ATNState>`), `modeToStartState`, `ruleToStartState`, `ruleToStopState` (`ATNState?[]`)
+- Kind: language
+- Change: The four fields hold `ATNState` instead of the concrete state classes; `atn_deserializer.go` and the other users cast to the class where Go reads its own fields. The slices are `?[]` because Go fills them by index after `make` (section 3.5); `lexerActions` is `LexerAction?[]` for the same reason, and `states` is `ATNState?[]` because Go stores nil states.
+- Reason: E40, second case (section 3.5 rule added 2026-12-03)
+- Behaviour impact: none
+
+### D78: ATN's mutexes become lock statements
+- Go: `runtime/Go/antlr/v4/atn.go:57-59, 83-93` fields `mu Mutex`, `stateMu RWMutex`, `edgeMu RWMutex`; `NextTokensNoContext`
+- Java: `ATN.nextTokens(ATNState)` (not synchronized)
+- Ballerina: `runtime/Ballerina/atn.bal` `ATN`, `nextTokensNoContext`
+- Kind: language
+- Change: The three mutex fields are dropped. `NextTokensNoContext`'s `a.mu.Lock()` with its deferred `Unlock()` becomes a `lock { }` over the whole body; `stateMu` and `edgeMu` become `lock` statements where their users (`dfa.go`, the simulators) take them. The body declares `iset` without a value and assigns it in both branches, because Ballerina can't assign a field through the cast that Go's `iset.readOnly = true` would need on an `IntervalSet?`.
+- Reason: Q17 (mutexes), E42
+- Behaviour impact: none (the test driver runs single-threaded)
+
+### D79: getExpectedTokens stops at a missing parent
+- Go: `runtime/Go/antlr/v4/atn.go:169` `ctx = ctx.GetParent().(RuleContext)`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/ATN.java` `getExpectedTokens` `ctx = ctx.parent`
+- Ballerina: `runtime/Ballerina/atn.bal` `ATN.getExpectedTokens`
+- Kind: java-over-go
+- Change: `ctx = <RuleContext?>ctx.getParent()`, so a nil parent ends the loop, where Go's assertion panicked. The parameter is renamed `ctx0`, since the body assigns it (section 2).
+- Reason: K53 (decided 2026-12-03)
+- Behaviour impact: only for a context built directly with a nil parent and an invoking state `>= 0` (possible since K48); generated code never builds one. Checked in `tests/atn_test.bal` (D89), with the next-token sets cached on the states so that no `LL1Analyzer` runs.
+
+### D80: semantic context classes are distinct; String and Hash placement
+- Go: `runtime/Go/antlr/v4/semantic_context.go:62-464` `Predicate`, `PrecedencePredicate`, `AND`, `OR`; their `String` methods; `(*OR).Hash` (line 316)
+- Java: n/a
+- Ballerina: `runtime/Ballerina/semantic_context.bal` the same four classes
+- Kind: language
+- Change: Each is a `distinct class`, since Go tests them with `a.(*AND)`, `other.(*Predicate)` and the like, and `AND` and `OR` have identical members. `String` becomes `toString` (Q7). Go declares `(*OR).Hash` among `AND`'s methods; it moves into the `OR` class, the only place a method can go.
+- Reason: Q6, E41 (section 3.5 rule), Q7, E12
+- Behaviour impact: none
+
+### D81: filterPrecedencePredicates removes what it returns
+- Go: `runtime/Go/antlr/v4/semantic_context.go:178-189` `PrecedencePredicatefilterPrecedencePredicates`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/SemanticContext.java` `filterPrecedencePredicates` (`iterator.remove()`)
+- Ballerina: `runtime/Ballerina/semantic_context.bal` `precedencePredicatefilterPrecedencePredicates`; `runtime/Ballerina/jcollect.bal` `JStore.remove`
+- Kind: java-over-go
+- Change: After collecting the precedence predicates, the function removes each from the store, as Java's iterator does, so `NewAND`/`NewOR` keep only the reduced one. Go's `JStore` has no removal, so a module-private `JStore.remove` is added, built like `JMap.delete`.
+- Reason: K20
+- Behaviour impact: an AND or OR holds one precedence predicate (the lowest or highest), as in Java; Go kept all the original precedence predicates (putting the reduced one back was a no-op, since it was already in the set), which changes what is evaluated and printed. Checked in D84's test with a test comparator; `newAND`/`newOR` end to end with comparators.go (file 25).
+
+### D82: AND and OR compare lengths and print as Java does
+- Go: `runtime/Go/antlr/v4/semantic_context.go:240-254, 324-336, 390-403, 452-464` `Equals`, `String`
+- Java: `SemanticContext.java` `AND.equals`, `OR.equals` (`Arrays.equals`), `toString` (`Utils.join(..., "&&")`, `"||"`)
+- Ballerina: `runtime/Ballerina/semantic_context.bal` `AND.'equals`, `AND.toString`, `OR.'equals`, `OR.toString`
+- Kind: java-over-go
+- Change: `'equals` returns false when the operand counts differ, before Go's element loop (Go indexed past the end of a shorter list or ignored extra operands). `toString` joins the operands' text with `&&` or `||`, as Java does; Go built `"&& a&& b"` and returned only its first three characters.
+- Reason: K20
+- Behaviour impact: ANDs and ORs of different lengths are unequal, and their text is Java's (`{1:2}?&&{3>=prec}?`). Checked in D84's test.
+
+### D83: PrecedencePredicate.hash gives Java's 32-bit value
+- Go: `runtime/Go/antlr/v4/semantic_context.go:168-172` `(*PrecedencePredicate).Hash` (`uint32` arithmetic)
+- Java: `SemanticContext.java` `PrecedencePredicate.hashCode` (`31 * 1 + precedence`, `int`)
+- Ballerina: `runtime/Ballerina/semantic_context.bal` `PrecedencePredicate.hash`
+- Kind: java-over-go
+- Change: `add32(mul32(31, h), toInt32(precedence))`, giving Java's signed result where Go's `uint32` gave its unsigned form.
+- Reason: Q8 (Java's 32-bit results for `31*h + x` hashes; K27 lists other such hashes, not this one)
+- Behaviour impact: none visible (hashes don't reach output); `PrecedencePredicate(-40)` hashes to -9 as in Java. Checked in D84's test.
+
+### D84: tests/semantic_context_test.bal
+- Go: n/a
+- Java: `runtime/Ballerina/experiments/ref/SemCtxCheck.java` (local only) printed the expected values
+- Ballerina: `runtime/Ballerina/tests/semantic_context_test.bal`
+- Kind: added
+- Change: Checks of `Predicate` and `PrecedencePredicate` hashes (including a negative and the largest precedence), equality, text and `compareTo` against Java's. Added after review R-14to21-9 (judgment call g): `precedencePredicatefilterPrecedencePredicates` with `JStore.remove` (D81) and the order after the reduced predicate is put back (D85), `AND`/`OR` equality of different lengths, their text (D82), the distinct classes (D80), and the fast paths of `and()`/`or()`, using a test comparator in place of the stubbed `semctxEqInst`. `newAND`/`newOR` themselves come with comparators.go (file 25).
+- Reason: D81 to D83 depart from Go
+- Behaviour impact: none (not part of the built package)
+
+### D85: AND and OR keep their operands in insertion order
+- Go: `runtime/Go/antlr/v4/semantic_context.go:230, 379` `operands.Values()` (random map order)
+- Java: `SemanticContext.java` `AND(a, b)`, `OR(a, b)` (`HashSet` order)
+- Ballerina: `runtime/Ballerina/semantic_context.bal` `newAND`, `newOR`
+- Kind: language
+- Change: None in the code: `JStore.values()` returns `a`'s operands, then `b`'s, then the reduced precedence predicate, in that order (which needed the emptied-bucket deletion in `JStore.remove`, review R-14to21-1). Recorded because it differs from Java's hash order.
+- Reason: K54 (decided 2026-12-03: insertion order)
+- Behaviour impact: which predicate an AND or OR evaluates first, and its text, can differ from Java's; no descriptor can see it (K54). Equality and hashing of ANDs and ORs depend on operand order, so `and(p1, p2)` and `and(p2, p1)` are unequal here, where Java's hash order usually makes them equal; that can only reduce deduplication of configurations and DFA states, not change results (review R-14to21-6). Revisit at milestone M2 if a parser test differs.
+
+### D86: IterativeParseTreeWalker.walk accepts nil
+- Go: `runtime/Go/antlr/v4/tree.go:257` `Walk(listener ParseTreeListener, t Tree)`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/tree/IterativeParseTreeWalker.java` `walk`
+- Ballerina: `runtime/Ballerina/tree.bal` `IterativeParseTreeWalker.walk`
+- Kind: language
+- Change: The tree parameter is `Tree?`, as Go's interface parameter can be nil; a nil tree visits nothing, as in Go and Java. (It was a non-optional `Tree` until review R-14to21-4.) `ParseTreeWalker.walk` keeps `Tree`: Go and Java both fail on nil there.
+- Reason: section 3.5 (nil interfaces)
+- Behaviour impact: none. Checked in D59's test.
+
+### D87: newBaseInterpreterRuleContext takes any parent context
+- Go: `runtime/Go/antlr/v4/parser_rule_context.go:412` `NewBaseInterpreterRuleContext(parent BaseInterpreterRuleContext, ...)`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/InterpreterRuleContext.java` `InterpreterRuleContext(ParserRuleContext, int, int)`
+- Ballerina: `runtime/Ballerina/parser_rule_context.bal` `newBaseInterpreterRuleContext`
+- Kind: java-over-go
+- Change: The parent is `ParserRuleContext?`, so a root interpreter context (nil parent) can be built, as in Java; Go's by-value struct parameter could be neither nil nor another kind of context.
+- Reason: K55 (decided 2026-12-03)
+- Behaviour impact: none in Go's callers (there are none). Checked in D59's test.
+
+### D88: ATN.removeState can lengthen the state list
+- Go: `runtime/Go/antlr/v4/atn.go:114-116` `a.states[state.GetStateNumber()] = nil`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/ATN.java` `removeState` (`states.set(...)`)
+- Ballerina: `runtime/Ballerina/atn.bal` `ATN.removeState`
+- Kind: language
+- Change: None in the code. Because `states` is `ATNState?[]`, whose filler value is `()`, assigning past the end lengthens the array (E5b, E16) where Go panics with an index out of range and Java throws. A negative index still panics.
+- Reason: review R-14to21-2; recorded rather than guarded, since the method is module-private and nothing in Go calls it
+- Behaviour impact: none (no caller); `atn_deserializer.go`, if ported with Java's `generateRuleBypassTransitions` path, passes states that are in the list
+
+### D89: tests/atn_test.bal
+- Go: n/a
+- Java: `runtime/Ballerina/experiments/ref/AtnCheck.java` (local only) printed the expected values
+- Ballerina: `runtime/Ballerina/tests/atn_test.bal`
+- Kind: added
+- Change: Checks of `getExpectedTokens` (with and without contexts, through a rule transition's follow state, a context with a nil parent (K53, D79), no epsilon, a bad state number), `addState` (including nil), `defineDecisionState`, `getDecisionState` and `removeState` against Java's `ATN`. The next-token sets are cached on the states first, so no `LL1Analyzer` (still a stub) runs (review R-14to21-9, judgment call g).
+- Reason: D79 departs from Go
+- Behaviour impact: none (not part of the built package)
+
 ---
 
 ## 10. Disagreement log
@@ -853,3 +1295,37 @@ Found by the Q21 review (PORTING_REVIEW_Q21.md), 2026-12-01, verified (E36). Bot
 
 - **K43** Malformed UTF-8 in the input (`file_stream.go:51-57`, `input_stream.go:36-42`): Go reads with `bufio.ReadRune`, which gives one U+FFFD per invalid byte: 2 for a truncated 3-byte sequence (`E2 82`), 3 for a truncated 4-byte one (`F0 9F 98`), and 3 for an encoded surrogate (`ED A0 80`). Java's `CharStreams` decodes with `CodingErrorAction.REPLACE`, giving one U+FFFD for each of those (`CharStreams.java` `fromChannel`). Token start/stop indexes and token text after such input differ. No descriptor feeds invalid UTF-8. Options: (a) follow Java, which `io:fileReadString` does with no extra code (E36); (b) follow Go, which needs a hand-written per-byte decoder. Recommendation: (a). [status: decided 2026-12-01: follow Java]
 - **K44** Read error part-way through the input (`file_stream.go:53-55`, `input_stream.go:38-40`): Go breaks out of the read loop on any error and returns the text read so far with no error (`NewFileStream` reports only `os.Open` and `Stat` failures). Java's `CharStreams.fromFileName` / `fromStream` throw `IOException`. Options: (a) follow Java: `newFileStream` returns the `io:Error` from `io:fileReadString`, which it must return anyway for a missing file (Go's signature already has an `error` result); (b) follow Go (return the partial text), which `io:fileReadString` can't do. Recommendation: (a). [status: decided 2026-12-01: follow Java]
+
+Found while porting `tree.go` (file 14), 2026-12-01, both verified.
+
+- **K45** How the visitor follows Java (K27's `VisitChildren` item) (`tree.go:57-64`): K27 decided to follow Java's `AbstractParseTreeVisitor.visitChildren`, which visits each child with `c.accept(this)` and combines the results through three overridable hooks, `defaultResult()` (null), `aggregateResult(aggregate, next)` (returns `next`) and `shouldVisitNextChild(node, current)` (true). Following it needs a mechanism Go lacks: `this` in Java is the most-derived visitor, but under Pattern 1 the base visitor's `self` is the base, so `c.accept(self)` would reach the generated `Accept`'s `default:` branch (Go.stg:1388-1397) instead of the user's `Visit<Rule>`. Go's `Visit` (`tree.go:61`, `tree.Accept(v)` with the embedded base) already has that bug, so in Go a user visitor's inherited `Visit` never reaches its own methods; Java's `visit` does. Neither the runtime, Go.stg's test templates nor any descriptor uses a visitor (the only descriptor that mentions one, `ParserExec/ListLabelForClosureContext`, does so in its notes), so no test can see this. Options: (a) follow Java: add a `virt` field to `BaseParseTreeVisitor` (`ParseTreeVisitor?`, used when set, else `self`), like `BaseLexer`'s `Virt`, so `visit` and `visitChildren` dispatch to the most-derived visitor; port Java's `visitChildren` loop and its three hooks as public methods with Java's default bodies, called on `self` (whether user visitors can override them is decided with Q2, together with who sets `virt`); (b) follow Java's `visitChildren` loop and `virt`, but leave out the hooks (inline their default bodies); (c) keep Go's no-op `VisitChildren` and Go's `Visit`, and reopen K27's item until Q2. Recommendation: (a). [status: decided 2026-12-01: option (a)]
+- **K46** `TerminalNodeImpl.SetParent(nil)` (`tree.go:139-141`): Go's `tree.(RuleContext)` panics on a nil `Tree`; Java's `setParent(null)` sets the parent to null (`TerminalNodeImpl.java` `setParent`). No runtime code or Go.stg template calls `SetParent` on a terminal node: `AddTokenNode` and `AddErrorNode` set the field directly (`parser_rule_context.go:151, 159`), so the difference is reachable only through direct API use. Options: (a) follow Java: set `()` for a nil argument, else cast, which is the shape of Go's own `BaseParserRuleContext.SetParent` (`parser_rule_context.go:357-363`); (b) keep Go's panic. Recommendation: (a). [status: decided 2026-12-01: follow Java]
+
+Found while porting `parser_rule_context.go` (file 16), 2026-12-01, all verified.
+
+- **K47** Which object a context hands out as "itself" (`parser_rule_context.go:151, 159, 191, 195, 199, 255, 326`): `AddTokenNode` and `AddErrorNode` set the new node's parent to `prc`, and `ToStringTree`, `GetRuleContext`, `Accept`, `GetPayload` and `String` pass or return `prc`. In Go `prc` is the embedded `*BaseParserRuleContext`, not the generated `<Rule>Context` that embeds it; Java's `this` is the generated context. Go compensates in three ways: generated contexts override `GetRuleContext` and `Accept` (Go.stg:1269, 1366, 1389), and the test driver compares parent and context by raw struct address, which is equal only because the embedded struct sits at offset 0 (`Test.go.stg:26-33`). Ballerina has no such address test (`===` is identity), so with Pattern 1 a terminal node's `getParent()` would not be `===` the generated context that holds it, and the tree-shape check every parser test runs would fail; K24's `GetAltNumber` bypass (`trees.go:46-53`) is the same issue. Options: (a) follow Java through a `virt` back-pointer: a public `virt` field (`ParserRuleContext?`) on `BaseParserRuleContext`, and every place above uses `virt` when it is set, else `self`, as K45 does for visitors; how generated contexts set it is decided with Q2; (b) keep Go's `self` and compare by something other than identity in `Test.bal.stg` (a change to the test's logic, and K24 stays unfixed); (c) port Go's `self` now and revisit with Q2. Recommendation: (a). [status: decided 2026-12-02: option (a)]
+- **K48** Invoking state of a root context (`parser_rule_context.go:56-60`): Go sets `invokingState` to -1 when `parent` is nil, whatever number is passed; Java's `RuleContext(parent, invokingState)` stores the number as given. Generated code passes `p.GetState()` with a nil parent only for the start rule, when the state is -1 (its initial value, and `ExitRule` restores the root's -1), so the difference is reachable only through direct API use. Options: (a) follow Java (store the number as given), (b) keep Go's test. Recommendation: (a). [status: decided 2026-12-02: follow Java]
+- **K49** Adding a nil child (`parser_rule_context.go:120-122, 131-133`): `addTerminalNodeChild` and `AddChild` panic with `Child may not be null`. Java's `addChild(RuleContext)` appends null through `addAnyChild`, and `addChild(TerminalNode)` throws `NullPointerException` from `setParent`. Every caller passes a node it has just created or the current context (`parser.go:447, 484, 526, 551`, and this file's `AddTokenNode`/`AddErrorNode`), so nil never reaches them. Options: (a) follow Java (allow a nil rule child, which needs `Tree?` elements in `children`, an API change), (b) keep Go's panics. Recommendation: (b), and close it as no observable difference, like K37 and K42. [status: closed 2026-12-02: no observable difference; Go's panics kept]
+- **K50** Removing the last child of an empty list (`parser_rule_context.go:141-145`): Go's `RemoveLastChild` does nothing when `children` is empty; Java's `removeLastChild()` throws `IndexOutOfBoundsException` (it checks only for null). The one caller, `EnterOuterAlt` (`parser.go:483`), removes the child that `addContextToParseTree` added when the rule was entered, so the list is never empty unless an action turns `BuildParseTrees` on part-way through a rule. Options: (a) follow Java (drop the length test, so `pop()` on an empty array panics), (b) keep Go. Recommendation: (a). [status: decided 2026-12-02: follow Java]
+
+Found while porting `atn_state.go` (file 18), 2026-12-03, verified.
+
+- **K51** Default decision number of a decision state (`atn_state.go:277-288, 346-355, 366-377, 386-397, 420-430, 452-461`): Go's `NewBaseDecisionState` and `NewBlockStartState` set `decision` to -1, but the constructors of the concrete decision states (`BasicBlockStartState`, `PlusLoopbackState`, `PlusBlockStartState`, `StarBlockStartState`, `StarLoopEntryState`, `TokensStartState`) leave it at 0. Java's `DecisionState.decision` starts at -1 for all of them (`DecisionState.java`). The deserializer sets the number of every state listed as a decision (`atn_deserializer.go:307-310`), so the default is seen only for a decision state missing from that list, i.e. a corrupt serialized ATN: Java's `verifyATN` then fails `decision >= 0` (`atn_deserializer.go:529`, `ATNDeserializer.java` `verifyATN`), and Go's passes. No descriptor supplies such an ATN. Options: (a) follow Java (set `decision = -1` in each of those constructors), (b) follow Go. Recommendation: (a). [status: decided 2026-12-03: follow Java]
+
+Found while porting `transition.go` (file 19), 2026-12-03, verified.
+
+- **K52** A nil target (`transition.go:39-53, 137-427`): only `NewBaseTransition` panics on a nil target (`target cannot be nil.`), and no code calls it; every concrete constructor builds its struct literal directly and accepts nil. Java's `Transition(ATNState)` constructor, which every subclass calls, throws `NullPointerException("target cannot be null.")` (`Transition.java`). The deserializer passes `atn.states[trg]` (`atn_deserializer.go` `edgeFactory`), which is nil only for a corrupt serialized ATN, so the difference is reachable only that way or through direct API use. Options: (a) follow Java: each concrete constructor panics on a nil target, with Go's own message from `NewBaseTransition`; (b) follow Go. Recommendation: (a). [status: decided 2026-12-03: follow Java]
+
+Found while porting `atn.go` (file 20), 2026-12-03, verified.
+
+- **K53** Walking up the context in `getExpectedTokens` (`atn.go:169`): Go's `ctx = ctx.GetParent().(RuleContext)` panics when the context has no parent (a type assertion on a nil interface). Java's `ctx = ctx.parent` (`ATN.java` `getExpectedTokens`) sets null and the loop ends. The loop body runs only for a context whose invoking state is `>= 0`; generated code never creates such a context without a parent, so before K48 Go could not reach the panic. Since K48 (a nil-parent context keeps the invoking state it is given), a context built directly with a nil parent and a state `>= 0` reaches it. Options: (a) follow Java (`ctx = <RuleContext?>ctx.getParent()`, ending the loop on nil), (b) follow Go (cast to `RuleContext`, which panics on nil). Recommendation: (a), consistent with K48. [status: decided 2026-12-03: follow Java]
+
+Found while porting `semantic_context.go` (file 21), 2026-12-03, verified. K20 already decides `filterPrecedencePredicates`, the `AND`/`OR` equality and their text (follow Java).
+
+- **K54** Order of the operands of `AND` and `OR` (`semantic_context.go:198-238, 347-388`): the constructors collect operands in a `JStore` and take `operands.Values()`, which iterates a Go map, so Go's order is random. Java collects them in a `HashSet` (`SemanticContext.java` `AND(a, b)`, `OR(a, b)`), whose order follows the operands' hash codes; for `Predicate` and `PrecedencePredicate` operands that order is fixed, but an `OR` inside an `AND` (or the reverse) hashes with `OR.class.hashCode()`, an identity hash, so Java's own order can change from run to run. Ballerina's `JStore.values()` gives insertion order: `a`'s operands, then `b`'s, then the reduced precedence predicate. The order decides which predicate `evaluate` runs first (both are short-circuiting) and the `&&`/`||` text, so it is visible when an AND or OR of two or more predicates with side effects is evaluated. No descriptor does that: none has more than two explicit predicates, and the three that print (`SemPredEvalParser/PredsInGlobalFOLLOW`, `ActionsHidePredsInGlobalFOLLOW`, `DepedentPredsInGlobalFOLLOW`) evaluate one predicate at a time. (Correction after review R-14to21-6: ANDs and ORs of several predicates do occur, from left recursion's precedence predicates (`LeftRecursion/SemPred`, `MultipleActionsPredicatesOptions_1` to `_3`, `Performance/DropLoopEntryBranchInLRRule_*`) and in `SemPredEvalParser/IndependentPredNotPassedOuterCtxToAvoidCastException`, but none prints from them. Insertion order also makes AND/OR equality and hashing order-dependent, which can only reduce deduplication; see D85.) Section 3.5 says to match Java where iteration order reaches the output. Options: (a) keep insertion order (deterministic; a valid Go order; differs from Java's hash order); (b) reproduce Java's `HashSet` order, by emulating `java.util.HashMap`'s bucket layout and resizing over Java's hash codes, which still can't match Java when an operand is an `AND`/`OR`; (c) sort the operands by some fixed key (matches neither). Recommendation: (a), revisiting if a parser test (milestone M2) shows a difference. [status: decided 2026-12-03: option (a), insertion order]
+
+Found by review R-14to21-4 of files 14 to 21, 2026-12-03, verified.
+
+- **K55** Parent of an interpreter context (`parser_rule_context.go:412-421`): Go's `NewBaseInterpreterRuleContext(parent BaseInterpreterRuleContext, ...)` takes the struct by value, so the parent can't be nil and must be an interpreter context; the port takes a non-optional `BaseInterpreterRuleContext`. Java's `InterpreterRuleContext(ParserRuleContext parent, int invokingStateNumber, int ruleIndex)` (`InterpreterRuleContext.java`) takes any context or null, so a root interpreter context can be built. Nothing in Go calls the function (Go has no `ParserInterpreter`), so it is visible only through direct use. Options: (a) follow Java: `ParserRuleContext? parent`; (b) keep Go's parameter type. Recommendation: (a). [status: decided 2026-12-03: follow Java]
+- **K56** The "no predicate" context (`semantic_context.go:80`): Go's `SemanticContextNone` is `NewPredicate(-1, -1, false)`, so it is a `Predicate`, equals any other `Predicate(-1, -1, false)`, prints `{-1:-1}?`, hashes as that predicate, and its `evaluate` calls `parser.sempred((), -1, -1)`. Java's `SemanticContext.Empty.Instance` is its own class: `eval` returns false, it equals only itself, it is not a `Predicate`, and its hash and text are `Object`'s. Every runtime caller tests for it by identity before using it (`== SemanticContextNone`: `ATNConfig.String`, the simulators' predicate evaluation), and no predicate in a serialized ATN has rule index -1, so the difference is visible only through direct use. Options: (a) follow Java: a separate `distinct class` for the empty context; (b) keep Go's predicate. Recommendation: (b), and close it as no observable difference, like K37. [status: closed 2026-12-03: no observable difference; Go's predicate kept]
+- **K57** Hash seeds of `AND` and `OR` (`semantic_context.go:308-322`): Go seeds the MurmurHash with 37 and 41. Java seeds it with `AND.class.hashCode()` and `OR.class.hashCode()` (`SemanticContext.java`), identity hashes that change between JVM runs, so Java's values can't be reproduced. Hash values don't reach any output. Options: (a) keep Go's fixed seeds; (b) none (Java's seed is not reproducible). Recommendation: (a), and close it as no observable difference. [status: closed 2026-12-03: no observable difference; Go's seeds kept]
