@@ -1362,3 +1362,39 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Change: For each of the nine actions, checks the action type, position dependence (K13), hash and string (K25) against Java's; `'equals` for equal and unequal fields, across classes with the same members (D149), for the singletons, and for indexed actions (K12); and that each action's `execute` changes the lexer as its Java counterpart does (on a `BaseLexer` with `tests/lexer_test.bal`'s simulator double), with the custom action reaching the base lexer's `action` panic (K88) and the base action's `Not implemented`.
 - Reason: D149 and D150 depart from Go
 - Behaviour impact: none (not part of the built package)
+
+### D152: the lexer action executor's shape
+- Go: `runtime/Go/antlr/v4/lexer_action_executor.go` `LexerActionExecutor`, `NewLexerActionExecutor`, `LexerActionExecutorappend`, `fixOffsetBeforeMatch`, `Hash`, `Equals`
+- Java: n/a
+- Ballerina: `runtime/Ballerina/lexer_action_executor.bal`
+- Kind: language
+- Change: The class includes no object type: it is the type of fields of `ATNConfig` and `DFAState`, which lie on E40's path through `ATNConfigSet` (section 3.2, exception; as `ATNConfig` in D98 and `DFAState` in D112). Its `hash` and `'equals(any)` make it a `Collectable` by its members alone, and `tests/e40_probe_test.bal` (D125) now checks that, statically and at run time. Go's `Equals(other interface{})` takes `any`; its `othert == nil` test is a comment, since `()` already fails the `is LexerActionExecutor` test. Go's nil-receiver branch of `Hash` (61) can't be a method and is kept as a comment; callers test for nil (D101). `slices.EqualFunc` (`golang.org/x/exp/slices`) is a loop over the two lists (Q17). In `fixOffsetBeforeMatch`, Go's nil slice is `LexerAction[]?`, its `make` plus `append` copy is a fresh array filled with `push`, and the write goes through a cast local (section 3.5). `NewLexerActionExecutor`'s assigned parameter is renamed `lexerActions0` (section 2) and the nil default is `(lexerActions0 is ()) ? [] : lexerActions0`, parenthesized because `() ? []` parses as the array type `()?[]`. The exported `LexerActionExecutorappend` is `lexerActionExecutorappend` (section 2). The `LexerActionExecutor` stub is gone.
+- Reason: section 3.2 (E40 exception), section 3.5, section 2, Q17, E40, E46
+- Behaviour impact: none
+
+### D153: `append` copies the actions (K4)
+- Go: `runtime/Go/antlr/v4/lexer_action_executor.go:46-52` `LexerActionExecutorappend`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/LexerActionExecutor.java` `append` (`Arrays.copyOf`)
+- Ballerina: `runtime/Ballerina/lexer_action_executor.bal` `lexerActionExecutorappend`
+- Kind: java-over-go
+- Change: The new executor's list is `slice(0)` of the old one plus the new action (`// K4`). Go's `append` can write into the old executor's backing array when it has spare capacity, and Ballerina's `push` on the shared array would always change the old executor.
+- Reason: K4 (decided 2026-11-30)
+- Behaviour impact: none against Java; a verbatim port would have changed executors already stored in lexer DFA states. Checked in D155's test.
+
+### D154: `execute`'s deferred seek runs after the loop
+- Go: `runtime/Go/antlr/v4/lexer_action_executor.go:118-141` `(*LexerActionExecutor).execute` (`defer func() { if requiresSeek { input.Seek(stopIndex) } }()`)
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/LexerActionExecutor.java` `execute` (`finally`)
+- Ballerina: `runtime/Ballerina/lexer_action_executor.bal` `LexerActionExecutor.execute`
+- Kind: language
+- Change: The deferred closure becomes the `if requiresSeek { input.seek(stopIndex); }` after the loop, reading `requiresSeek` at exit time as the closure did. A panic from an action (a custom action's user code) skips it, where Go's `defer` and Java's `finally` would still seek.
+- Reason: section 3.3 (`defer`)
+- Behaviour impact: none: nothing recovers a lexer after an action panics
+
+### D155: tests/lexer_action_executor_test.bal
+- Go: n/a
+- Java: `runtime/Ballerina/experiments/ref/LexerActionExecutorCheck.java` (local only) printed the expected values
+- Ballerina: `runtime/Ballerina/tests/lexer_action_executor_test.bal`; `tests/e40_probe_test.bal` changed
+- Kind: added
+- Change: Checks against Java the executors' hashes (including an empty one, and K97's nil), `append` with and without an executor and that it leaves the old executor unchanged (D153), `fixOffsetBeforeMatch` (a new executor whose custom action is indexed, and the same executor when nothing needs an offset), and `'equals`; and, with a recording action on `tests/lexer_test.bal`'s lexer double, the input positions at which `execute` runs indexed, position-dependent and other actions and the final seek (D154). The E40 probe gained `LexerActionExecutor` as a `Collectable` (D152).
+- Reason: D152 to D154 depart from Go
+- Behaviour impact: none (not part of the built package)
