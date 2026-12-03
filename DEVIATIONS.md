@@ -1462,3 +1462,48 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Reason: the file is new
 - Behaviour impact: none (not part of the built package)
 
+### D163: the lexer ATN simulator's shape
+- Go: `runtime/Go/antlr/v4/lexer_atn_simulator.go` (whole file)
+- Java: n/a
+- Ballerina: `runtime/Ballerina/lexer_atn_simulator.bal`; `stubs.bal`
+- Kind: naming
+- Change: Pattern 1 (Q2): the embedded `BaseATNSimulator` is a field `base`, with one-line delegations for `sharedContextCache`, `ATN`, `decisionToDFA` and `getCachedContext`; Go's promoted fields are `self.base.atn` (an `ATN?`, cast where used) and `self.base.decisionToDFA_` (Q7's rename, D115). `NewLexerATNSimulator`'s nested struct literal is `new` plus assignments (section 3.5); `recog` is `Lexer?`, `atn` an `ATN?`, `prevAccept` a `SimState?` (Go's nil pointer, set by the constructor and cast where used), `mergeCache` a `JPCMap2?`. The exported fields `Line`, `CharPositionInLine` and `MatchCalls` are `public` (`line`, `charPositionInLine`, `matchCalls`). The grouped `var` block is three `public int` module variables. `Match` is `'match`; `MatchATN` is `public`. Assigned parameters: `to0` (`addDFAEdge`) and `currentAltReachedAcceptState0` (`closure`); `from` is quoted. Field narrowing (E22): `closure` and `getEpsilonTarget` copy `config.context`, and `accept`, `evaluatePredicate` and the debug print in `closure` copy `l.recog`, to locals; after `closure`'s first block has returned for a nil context, Ballerina rejects Go's second `config.context != nil` test on the narrowed local as a test that can't fail, so that test reads the field. `execATN`'s `if target == nil { target = ... }` is E44's conditional expression. `'\n'` is `10`. `GetTokenName`'s `strings.Builder` is a `string[]` with `sb.Grow(6)` as a comment, and `rune(tt)` is `stringFromRune(toInt32(tt))`. `fmt.Printf("ACTION %v\n", ...)` uses `sprint`, the other `Printf`s concatenation. The `ILexerATNSimulator` stub moves out of `stubs.bal` into this file, unchanged.
+- Reason: Q2, Q7, E22, E44, sections 2, 3.4 and 3.5
+- Behaviour impact: none
+
+### D164: the match chain returns the exception (Q3b)
+- Go: `runtime/Go/antlr/v4/lexer_atn_simulator.go:86-110, 120-139, 141-201, 255-268` (`Match`, `MatchATN`, `execATN`, `failOrAccept`)
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/LexerATNSimulator.java` `match`, `matchATN`, `execATN`, `failOrAccept`
+- Ballerina: `runtime/Ballerina/lexer_atn_simulator.bal` `'match`, `matchATN`, `execATN`, `failOrAccept`; `ILexerATNSimulator.'match`
+- Kind: language
+- Change: `failOrAccept` returns `newLexerNoViableAltException(...)` where Go panics with it, and the four methods return `int|RecognitionException` (the object type, E40). `execATN` and `'match` pass the result on; `matchATN` returns an exception before its debug print, which Go's panic and Java's throw skip; `'match` calls `input.release(mark)` before each of its two returns (Go's deferred release, and Java's `finally`). `ILexerATNSimulator.'match` already had this signature (D145).
+- Reason: Q3b (decided 2026-12-03, option (c)), section 3.3
+- Behaviour impact: none: `BaseLexer.safeMatch` (D145) handles the returned exception as Go's `recover` handles the panic. A panic from an action or predicate now passes through `'match` without releasing the mark; it ends the run (K23, Java)
+
+### D165: the deferred restores in evaluatePredicate
+- Go: `runtime/Go/antlr/v4/lexer_atn_simulator.go:506-514` `evaluatePredicate`
+- Java: `LexerATNSimulator.evaluatePredicate` (`try`/`finally`)
+- Ballerina: `runtime/Ballerina/lexer_atn_simulator.bal` `evaluatePredicate`
+- Kind: language
+- Change: The deferred closure that restores the column, the line and the input position and releases the marker runs after `Sempred` returns, written out before the `return` (Go's code kept as a comment); `Sempred`'s result is held in a local `result` first. Go's closure reads the saved values, which never change, so the order is the same.
+- Reason: section 3.3 (`defer`)
+- Behaviour impact: none unless the predicate panics: Go's defer (and Java's `finally`) would restore the state before the panic goes on; here it doesn't. A panic in a predicate ends the run (K23)
+
+### D166: the ATN's state and edge mutexes in the lexer simulator
+- Go: `runtime/Go/antlr/v4/lexer_atn_simulator.go:101-103, 217-218, 553-554, 588-589` (`atn.stateMu.RLock`, `atn.edgeMu.RLock`, `atn.edgeMu.Lock`, `atn.stateMu.Lock`)
+- Java: `LexerATNSimulator.addDFAEdge` (`synchronized (p)`), `addDFAState` (`synchronized (dfa.states)`); `match` and `getExistingTargetState` take no lock
+- Ballerina: `runtime/Ballerina/lexer_atn_simulator.bal` `'match`, `getExistingTargetState`, `addDFAEdge`, `addDFAState`
+- Kind: language
+- Change: Each locked region (to the end of the function where Go defers the unlock) is a `lock { }` statement (D78), with Go's call kept as a comment; the `return`s inside release it (E42). By E47's rule, which these statements weren't measured against: `getExistingTargetState`'s and `addDFAEdge`'s statements both access the module variable `LexerATNSimulatorMinDFAEdge`, so they exclude each other, as Go's `edgeMu` does, but across every ATN; `'match`'s and `addDFAState`'s access no module variable, so each excludes only itself (all simulators, every DFA) and they don't exclude each other, where Go's `stateMu` makes the read wait for the write. Java's `synchronized (dfa.states)` in `addDFAState` also guards `ParserATNSimulator.addDFAState` on the same DFA; whether file 48's statement excludes this one is recorded there.
+- Reason: Q17 (mutexes), section 3.6, E42, E47
+- Behaviour impact: none (the test driver runs one lexer on one strand)
+
+### D167: tests/lexer_atn_simulator_test.bal
+- Go: n/a
+- Java: `runtime/Ballerina/experiments/ref/LexerAtnSimulatorCheck.java` (local only) printed the expected values
+- Ballerina: `runtime/Ballerina/tests/lexer_atn_simulator_test.bal`; `tests/e40_probe_test.bal` changed
+- Kind: added
+- Change: A `BaseLexer` driving the simulator over `experiments/ref/atn/DLexer.g4`'s serialized ATN (`dLexerATN`) on a text with identifiers, numbers, a string, a comment sent to another channel (non-greedy loop), a mode push and pop, a predicated rule, a non-BMP character, `more`, and two failed matches (one at EOF inside an unterminated string): the errors, the tokens, the simulator's line and column, and every state, accept prediction, action flag and edge of both modes' DFAs, against Java's `LexerInterpreter`; then the same text again over the DFA the first pass built, with the same result. Also `getTokenName` (K109 keeps Go's code point), `copyState`, `reset`, and the simulator alone: a failed match returns the `LexerNoViableAltException` without consuming (Q3b), a match at EOF returns EOF, and with no recognizer predicates count as true. The E40 probe gains `LexerATNSimulator` as an `ILexerATNSimulator` and an `IATNSimulator`.
+- Reason: the file is new
+- Behaviour impact: none (not part of the built package)
+
