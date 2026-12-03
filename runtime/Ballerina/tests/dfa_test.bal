@@ -1,6 +1,6 @@
 // Tests that DFAs handle precedence start states (with Java's messages, K74), look up and
 // sort their states as Java's DFA does, and Go's setPrecedenceDfa (K73) (PORTING.md D121
-// to D124). The text of a DFA with states needs dfa_serializer.go (file 31). The expected
+// to D124). The text of a DFA with states is tested in dfa_serializer_test.bal. The expected
 // values were printed by Java's DFA (experiments/ref/DfaCheck.java, 2026-12-03).
 
 import ballerina/test;

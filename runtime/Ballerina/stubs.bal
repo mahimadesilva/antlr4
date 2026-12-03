@@ -13,6 +13,10 @@ public type Recognizer object {
 public type RecognitionException object {
 };
 
+// STUB(parser.go)
+public type Parser object {
+};
+
 // STUB(trees.go)
 public function treesStringTree(Tree tree, string[]? ruleNames, Recognizer? recog) returns string {
     panic error("not ported: trees.go.TreesStringTree");
