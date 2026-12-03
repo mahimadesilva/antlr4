@@ -1,0 +1,105 @@
+// Tests that Predicate and PrecedencePredicate hash, compare and print as Java's do,
+// including PrecedencePredicate's 32-bit hash (Q8), and that AND and OR filter, compare
+// and print as Java's do (K20) (PORTING.md D84). The expected values were printed by
+// Java's SemanticContext classes (experiments/ref/SemCtxCheck.java, 2026-12-03). newAND
+// and newOR themselves are tested once comparators.go (file 25) is ported, since they
+// build a JStore with its comparator; here a test comparator stands in for it.
+
+import ballerina/test;
+
+// Stands in for semctxEqInst (comparators.go's ObjEqComparator) until file 25.
+class SemCtxTestComparator {
+    *Comparator;
+
+    public function hash1(any o) returns int => (<SemanticContext>o).hash();
+    public function equals2(any o1, any o2) returns boolean => (<SemanticContext>o1).'equals(<SemanticContext>o2);
+}
+
+function andOf(SemanticContext... opnds) returns AND {
+    AND a = new;
+    a.opnds = opnds;
+    return a;
+}
+
+function orOf(SemanticContext... opnds) returns OR {
+    OR o = new;
+    o.opnds = opnds;
+    return o;
+}
+
+@test:Config {}
+function andOrMatchJava() {
+    Predicate p1 = newPredicate(1, 2, false);
+    Predicate p2 = newPredicate(1, 2, true);
+    PrecedencePredicate q3 = newPrecedencePredicate(3);
+    PrecedencePredicate q5 = newPrecedencePredicate(5);
+
+    // newAND(newAND(p1, q5), q3)'s steps: the filter removes both precedence predicates
+    // (K20) and the lowest is put back, at the end (review R-14to21-1). Java's AND holds
+    // p1 and q3 only.
+    JStore operands = newJStore(new SemCtxTestComparator(), SemanticContextCollection, "test");
+    _ = operands.put(p1);
+    _ = operands.put(q5);
+    _ = operands.put(q3);
+    PrecedencePredicate[] filtered = precedencePredicatefilterPrecedencePredicates(operands);
+    test:assertEquals(filtered.length(), 2);
+    test:assertEquals(operands.len(), 1);
+    _ = operands.put(q3);
+    any[] vs = operands.values();
+    test:assertEquals(vs.length(), 2);
+    test:assertTrue(vs[0] === p1);
+    test:assertTrue(vs[1] === q3);
+    test:assertEquals(andOf(p1, q3).toString(), "{1:2}?&&{3>=prec}?");
+
+    // Java: AND(q3, q5) is {3>=prec}? and OR(q3, q5) is {5>=prec}? (one operand each).
+    JStore precs = newJStore(new SemCtxTestComparator(), SemanticContextCollection, "test");
+    _ = precs.put(q3);
+    _ = precs.put(q5);
+    _ = precedencePredicatefilterPrecedencePredicates(precs);
+    test:assertEquals(precs.len(), 0);
+    test:assertEquals(precs.values().length(), 0);
+
+    // Java's Arrays.equals: different lengths are unequal both ways (K20).
+    AND one = andOf(p1);
+    AND two = andOf(p1, p2);
+    test:assertFalse(one.'equals(two));
+    test:assertFalse(two.'equals(one));
+    test:assertTrue(two.'equals(andOf(p1, p2)));
+    test:assertFalse(two.'equals(orOf(p1, p2)));
+    test:assertEquals(two.toString(), "{1:2}?&&{1:2}?");
+    test:assertEquals(orOf(p1, p2).toString(), "{1:2}?||{1:2}?");
+
+    // the fast paths of and() and or()
+    test:assertTrue(semanticContextandContext((), p1) === p1);
+    test:assertTrue(semanticContextandContext(p1, SemanticContextNone) === p1);
+    test:assertTrue(semanticContextorContext(p1, ()) === p1);
+    test:assertTrue(semanticContextorContext(p1, SemanticContextNone) === SemanticContextNone);
+
+    // distinct classes (D80): AND and OR have identical members
+    any a = andOf(p1);
+    test:assertTrue(a is AND);
+    test:assertFalse(a is OR);
+}
+
+@test:Config {}
+function predicatesMatchJava() {
+    Predicate p1 = newPredicate(1, 2, false);
+    Predicate p2 = newPredicate(1, 2, true);
+    Predicate p3 = newPredicate(1, 2, false);
+    test:assertEquals(p1.hash(), -135336101);
+    test:assertEquals(p2.hash(), -2106402878);
+    test:assertEquals(SemanticContextNone.hash(), 495391681);
+    test:assertTrue(p1.'equals(p3));
+    test:assertFalse(p1.'equals(p2));
+    test:assertEquals(p1.toString(), "{1:2}?");
+
+    PrecedencePredicate q1 = newPrecedencePredicate(3);
+    test:assertEquals(q1.hash(), 34);
+    test:assertEquals(newPrecedencePredicate(-40).hash(), -9);
+    test:assertEquals(newPrecedencePredicate(2147483647).hash(), -2147483618);
+    test:assertTrue(q1.'equals(newPrecedencePredicate(3)));
+    test:assertFalse(q1.'equals(newPrecedencePredicate(4)));
+    test:assertFalse(q1.'equals(p1));
+    test:assertEquals(q1.toString(), "{3>=prec}?");
+    test:assertEquals(q1.compareTo(newPrecedencePredicate(5)), -2);
+}
