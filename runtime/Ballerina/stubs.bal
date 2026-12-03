@@ -13,19 +13,6 @@ public type Parser object {
     public function getCurrentToken() returns Token?;
 };
 
-// STUB(lexer_atn_simulator.go)
-// 'match returns the exception instead of panicking (Q3b).
-public type ILexerATNSimulator object {
-    *IATNSimulator;
-
-    function reset();
-    public function 'match(CharStream input, int mode) returns int|RecognitionException;
-    public function getCharPositionInLine() returns int;
-    public function getLine() returns int;
-    public function getText(CharStream input) returns string;
-    public function consume(CharStream input);
-};
-
 // STUB(trees.go)
 public function treesStringTree(Tree tree, string[]? ruleNames, Recognizer? recog) returns string {
     panic error("not ported: trees.go.TreesStringTree");

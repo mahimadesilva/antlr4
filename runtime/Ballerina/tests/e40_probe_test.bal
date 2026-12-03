@@ -84,8 +84,11 @@ function e40FamiliesKeepTheirObjectTypes() {
     TokenFactory i21 = CommonTokenFactoryDEFAULT;
     Transition i22 = newAtomTransition(newBasicState(), 1);
     SemanticContext i23 = newPredicate(0, 0, false);
+    LexerATNSimulator lsim = newLexerATNSimulator((), (), [], ());
+    ILexerATNSimulator i24 = lsim;
+    IATNSimulator i25 = lsim;
 
-    any[] values = [i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23];
+    any[] values = [i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23, i24, i25];
     test:assertTrue(values[0] is IATNSimulator);
     test:assertTrue(values[1] is BlockStartState && values[2] is DecisionState && values[3] is DecisionState);
     test:assertTrue(values[4] is ATNState && values[5] is ATNState && values[6] is ATNState);
@@ -94,4 +97,5 @@ function e40FamiliesKeepTheirObjectTypes() {
     test:assertTrue(values[14] is ErrorListener && values[15] is ErrorListener && values[16] is ErrorListener);
     test:assertTrue(values[17] is ParserRuleContext && values[18] is Token && values[19] is CharStream);
     test:assertTrue(values[20] is TokenFactory && values[21] is Transition && values[22] is SemanticContext);
+    test:assertTrue(values[23] is ILexerATNSimulator && values[24] is IATNSimulator);
 }
