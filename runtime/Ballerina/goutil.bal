@@ -169,3 +169,120 @@ function trailingZeros64(int x) returns int {
     }
     return n;
 }
+
+// Decodes UTF-8 bytes into code points as Java's CharStreams.fromFileName does: the JVM's
+// UTF-8 decoder (sun.nio.cs.UTF_8) with CodingErrorAction.REPLACE, which writes one U+FFFD
+// for each malformed sequence it reports (K43, E36, E53). Go's NewFileStream reads runes with
+// bufio.ReadRune, which gives one U+FFFD per invalid byte; io:fileReadString also rewrites
+// line ends (E53), and string:fromBytes fails on malformed input. The branches and the
+// lengths of the malformed sequences follow UTF_8.Decoder.decodeArrayLoop and malformedN.
+// CharStreams decodes 4096 bytes at a time, but a sequence split across buffers decodes as
+// in one buffer, so this decodes the whole input at once: a sequence cut short by the end
+// of the input is one U+FFFD (CharsetDecoder.decode with endOfInput).
+function decodeUtf8(byte[] bytes) returns int[] {
+    int[] cps = [];
+    int n = bytes.length();
+    int sp = 0;
+    while sp < n {
+        int b1 = bytes[sp];
+        int remaining = n - sp;
+        if b1 < 0x80 {
+            // 1 byte, 7 bits: 0xxxxxxx
+            cps.push(b1);
+            sp += 1;
+        } else if b1 >= 0xC2 && b1 <= 0xDF {
+            // 2 bytes, 11 bits: 110xxxxx 10xxxxxx
+            if remaining < 2 {
+                cps.push(0xFFFD);
+                sp = n;
+            } else {
+                int b2 = bytes[sp + 1];
+                if !isUtf8Continuation(b2) {
+                    cps.push(0xFFFD);
+                    sp += 1;
+                } else {
+                    cps.push(((b1 & 0x1F) << 6) | (b2 & 0x3F));
+                    sp += 2;
+                }
+            }
+        } else if b1 >= 0xE0 && b1 <= 0xEF {
+            // 3 bytes, 16 bits: 1110xxxx 10xxxxxx 10xxxxxx
+            if remaining < 3 {
+                if remaining > 1 && isMalformed3Prefix(b1, bytes[sp + 1]) {
+                    cps.push(0xFFFD);
+                    sp += 1;
+                } else {
+                    cps.push(0xFFFD);
+                    sp = n;
+                }
+            } else {
+                int b2 = bytes[sp + 1];
+                int b3 = bytes[sp + 2];
+                if isMalformed3Prefix(b1, b2) {
+                    cps.push(0xFFFD);
+                    sp += 1;
+                } else if !isUtf8Continuation(b3) {
+                    cps.push(0xFFFD);
+                    sp += 2;
+                } else {
+                    int c = ((b1 & 0x0F) << 12) | ((b2 & 0x3F) << 6) | (b3 & 0x3F);
+                    // An encoded surrogate is one malformed sequence of 3 bytes.
+                    cps.push(c >= 0xD800 && c <= 0xDFFF ? 0xFFFD : c);
+                    sp += 3;
+                }
+            }
+        } else if b1 >= 0xF0 && b1 <= 0xF7 {
+            // 4 bytes, 21 bits: 11110xxx 10xxxxxx 10xxxxxx 10xxxxxx
+            if remaining < 4 {
+                if b1 > 0xF4 || remaining > 1 && isMalformed4Prefix(b1, bytes[sp + 1]) {
+                    cps.push(0xFFFD);
+                    sp += 1;
+                } else if remaining > 2 && !isUtf8Continuation(bytes[sp + 2]) {
+                    cps.push(0xFFFD);
+                    sp += 2;
+                } else {
+                    cps.push(0xFFFD);
+                    sp = n;
+                }
+            } else {
+                int b2 = bytes[sp + 1];
+                int b3 = bytes[sp + 2];
+                int b4 = bytes[sp + 3];
+                int uc = ((b1 & 0x07) << 18) | ((b2 & 0x3F) << 12) | ((b3 & 0x3F) << 6) | (b4 & 0x3F);
+                if isUtf8Continuation(b2) && isUtf8Continuation(b3) && isUtf8Continuation(b4)
+                        && uc >= 0x10000 && uc <= 0x10FFFF {
+                    cps.push(uc);
+                    sp += 4;
+                } else if b1 > 0xF4 || isMalformed4Prefix(b1, b2) {
+                    // UTF_8.malformedN(src, 4)
+                    cps.push(0xFFFD);
+                    sp += 1;
+                } else if !isUtf8Continuation(b3) {
+                    cps.push(0xFFFD);
+                    sp += 2;
+                } else {
+                    cps.push(0xFFFD);
+                    sp += 3;
+                }
+            }
+        } else {
+            // A continuation byte, 0xC0, 0xC1 or 0xF8 to 0xFF as the first byte.
+            cps.push(0xFFFD);
+            sp += 1;
+        }
+    }
+    return cps;
+}
+
+function isUtf8Continuation(int b) returns boolean => (b & 0xC0) == 0x80;
+
+// UTF_8.isMalformed3_2: the first two bytes can't start a 3-byte sequence (an overlong
+// 0xE0 0x80..0x9F, or no continuation byte).
+function isMalformed3Prefix(int b1, int b2) returns boolean
+    => (b1 == 0xE0 && (b2 & 0xE0) == 0x80) || !isUtf8Continuation(b2);
+
+// UTF_8.isMalformed4_2: the first two bytes can't start a 4-byte sequence (an overlong
+// 0xF0 0x80..0x8F, above U+10FFFF with 0xF4 0x90..0xBF, or no continuation byte).
+function isMalformed4Prefix(int b1, int b2) returns boolean
+    => (b1 == 0xF0 && (b2 < 0x90 || b2 > 0xBF)) || (b1 == 0xF4 && (b2 & 0xF0) != 0x80)
+        || !isUtf8Continuation(b2);
