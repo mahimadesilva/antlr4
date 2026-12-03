@@ -31,10 +31,6 @@ public function treesStringTree(Tree tree, string[]? ruleNames, Recognizer? reco
     panic error("not ported: trees.go.TreesStringTree");
 }
 
-// STUB(lexer_action.go)
-public type LexerAction object {
-};
-
 // STUB(lexer_action_executor.go)
 public class LexerActionExecutor {
     public function hash() returns int {
