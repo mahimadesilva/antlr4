@@ -30,14 +30,3 @@ public type ILexerATNSimulator object {
 public function treesStringTree(Tree tree, string[]? ruleNames, Recognizer? recog) returns string {
     panic error("not ported: trees.go.TreesStringTree");
 }
-
-// STUB(lexer_action_executor.go)
-public class LexerActionExecutor {
-    public function hash() returns int {
-        panic error("not ported: lexer_action_executor.go.LexerActionExecutor.Hash");
-    }
-
-    public function 'equals(any other) returns boolean {
-        panic error("not ported: lexer_action_executor.go.LexerActionExecutor.Equals");
-    }
-}

@@ -18,12 +18,14 @@ function e40ClassesKeepTheirObjectTypes() {
     ErrorNodeImpl errorNode = newErrorNodeImpl(());
     BaseRecognitionException baseErr = newBaseRecognitionException("", (), (), ());
     LexerNoViableAltException lexErr = newLexerNoViableAltException((), newInputStream("a"), 0, set);
+    LexerActionExecutor executor = newLexerActionExecutor([LexerSkipActionINSTANCE]);
 
     // Static subtyping: these lines don't compile once E40 strikes.
     Collectable c1 = pc;
     Collectable c2 = cfg;
     Collectable c3 = set;
     Collectable c4 = ds;
+    Collectable c5 = executor;
     ATNState s1 = startState;
     ATNState s2 = stopState;
     TerminalNode t1 = terminal;
@@ -32,7 +34,7 @@ function e40ClassesKeepTheirObjectTypes() {
     RecognitionException r2 = lexErr;
 
     // Dynamic subtyping.
-    any[] values = [c1, c2, c3, c4];
+    any[] values = [c1, c2, c3, c4, c5];
     foreach any v in values {
         test:assertTrue(v is Collectable);
     }
