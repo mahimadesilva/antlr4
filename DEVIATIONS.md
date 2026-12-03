@@ -1634,3 +1634,30 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Change: `io:fileReadBytes(fileName)` and `decodeUtf8` replace D40's `io:fileReadString`, which turns `\r\n` and a lone `\r` into `\n` and drops one final line end (E53). `decodeUtf8` is a port of `sun.nio.cs.UTF_8.Decoder.decodeArrayLoop` and `malformedN` over the whole input: one U+FFFD for each malformed sequence the JVM reports, with Java's lengths (a truncated prefix is one sequence, an encoded surrogate is one sequence of 3 bytes, an overlong `E0 80` or `F0 8F` prefix and a lead byte from `F5` are one byte each), and one U+FFFD for a sequence cut short by the end of the input. Java decodes 4096 bytes at a time, which gives the same result. The `io:Error` of a failed read is still returned (K44).
 - Reason: E53, K43, K44 (decided 2026-12-04, phase 4a: option (a))
 - Behaviour impact: a descriptor input's final `\n` and every `\r` now reach the lexer, as in Java and Go (`LexerExec/LineSeparatorCrLf`, and every multi-line input's last token position). Checked in `fileStreamDecodesAsJava` against `experiments/ref/FileStreamCheck.java` on line ends, the E36 inputs, 33 inputs covering each branch of the decoder, and three sequences across Java's 4096-byte boundary.
+
+### D182: `CharStream` redeclares `IntStream`'s methods
+- Go: `runtime/Go/antlr/v4/char_stream.go:5-12` `CharStream` (embeds `IntStream`)
+- Java: `runtime/Java/src/org/antlr/v4/runtime/CharStream.java` (`extends IntStream`)
+- Ballerina: `runtime/Ballerina/char_stream.bal` `CharStream`
+- Kind: language
+- Change: Declares `IntStream`'s eight methods (`consume`, `LA`, `mark`, `release`, `index`, `seek`, `size`, `getSourceName`) again inside `CharStream`, alongside `*IntStream`.
+- Reason: E52, E56, section 3.2 (decided 2026-12-04, phase 4a: option (a′)): once the runtime's compiled BIR is cached, callers in another module fail with `undefined method` when calling an included method through the child object type
+- Behaviour impact: none; callers in other modules can call `IntStream` methods directly on `antlr:CharStream` on cached builds
+
+### D183: `TokenStream` redeclares `IntStream`'s methods
+- Go: `runtime/Go/antlr/v4/token_stream.go:7-21` `TokenStream` (embeds `IntStream`)
+- Java: `runtime/Java/src/org/antlr/v4/runtime/TokenStream.java` (`extends IntStream`)
+- Ballerina: `runtime/Ballerina/token_stream.bal` `TokenStream`
+- Kind: language
+- Change: Declares `IntStream`'s eight methods again inside `TokenStream`, alongside `*IntStream`.
+- Reason: E52, E56, section 3.2 (decided 2026-12-04, phase 4a: option (a′))
+- Behaviour impact: none; callers in other modules can call `IntStream` methods directly on `antlr:TokenStream` on cached builds
+
+### D184: `Lexer` and `ILexerATNSimulator` cannot redeclare included methods
+- Go: `runtime/Go/antlr/v4/lexer.go:11-29` `Lexer`; `runtime/Go/antlr/v4/lexer_atn_simulator.go:19-30` `ILexerATNSimulator`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/Lexer.java`; `runtime/Java/src/org/antlr/v4/runtime/atn/LexerATNSimulator.java`
+- Ballerina: `runtime/Ballerina/lexer.bal` `Lexer`; `runtime/Ballerina/lexer_atn_simulator.bal` `ILexerATNSimulator`
+- Kind: language
+- Change: Neither type redeclares its included parent methods (`TokenSource`/`Recognizer` on `Lexer`, `IATNSimulator` on `ILexerATNSimulator`), because doing so breaks the runtime build with 70 E40-style errors (E56). Callers in other modules that need an included method (such as `decisionToDFA` on `ILexerATNSimulator`) assign the value to the parent object type (`antlr:IATNSimulator`) and call it there.
+- Reason: E52, E56, section 3.2 (decided 2026-12-04, phase 4a: option (a′))
+- Behaviour impact: none; assignability to the parent object types is preserved on cached builds
