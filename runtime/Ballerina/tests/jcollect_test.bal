@@ -75,10 +75,11 @@ function jstoreMatchesJavaSet() {
 
 @test:Config {}
 function visitRecordIsAnIdentityMap() {
-    PredictionContext a = new;
-    a.id = 1;
-    PredictionContext b = new;
-    b.id = 2;
+    // Two equal contexts, which an identity map keeps apart.
+    PredictionContext a = newBaseSingletonPredictionContext(BasePredictionContextEMPTY, 5);
+    PredictionContext b = newBaseSingletonPredictionContext(BasePredictionContextEMPTY, 5);
+    test:assertTrue(a.'equals(b));
+    test:assertFalse(a.id == b.id);
     VisitRecord vr = newVisitRecord();
     var [_, found] = vr.get(a);
     test:assertFalse(found);
