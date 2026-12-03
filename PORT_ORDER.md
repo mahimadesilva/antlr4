@@ -64,24 +64,24 @@ Phase 2a: files 1 to 40. Phase 2b: files 41 to 48.
 | 17 | [x] | jcollect.go | 684 | comparators.go: ObjEqComparator, pContextEqInst; prediction_context.go: PredictionContext. Still stubbed: PredictionContext (cachedHash, id, hash, equals), ObjEqComparator, pContextEqInst |
 | 18 | [x] | atn_state.go | 461 | atn.go: ATN; transition.go: Transition. Nothing left stubbed. Tested with file 19 (D75) |
 | 19 | [x] | transition.go | 439 | semantic_context.go: NewPrecedencePredicate, NewPredicate, PrecedencePredicate, Predicate. Nothing left stubbed |
-| 20 | [x] | atn.go | 177 | lexer_action.go: LexerAction; ll1_analyzer.go: NewLL1Analyzer. Still stubbed: LexerAction (empty), LL1Analyzer, newLL1Analyzer. `nextTokensInContext` is tested with file 28 (the rest in D89) |
-| 21 | [x] | semantic_context.go | 464 | comparators.go: semctxEqInst; recognizer.go: Recognizer. Still stubbed: semctxEqInst, Recognizer (sempred, precpred). `newAND`/`newOR` end to end come with file 25 (the rest in D84) |
-| 22 | [ ] | prediction_context.go | 727 | comparators.go: pContextEqInst; prediction_context_cache.go: BasePredictionContextEMPTY, PredictionContextCache. Watch: give every context a distinct `id` (from a module counter, in every constructor and literal, including `BasePredictionContextEMPTY`), which `VisitRecord` keys on (D65); then replace the stub `PredictionContext` in `tests/jcollect_test.bal` |
-| 23 | [ ] | prediction_context_cache.go | 48 | comparators.go: pContextEqInst |
-| 24 | [ ] | atn_config.go | 332 | lexer_action_executor.go: LexerActionExecutor |
-| 25 | [ ] | comparators.go | 150 | dfa_state.go: DFAState |
-| 26 | [ ] | atn_config_set.go | 301 | atn_simulator.go: BaseATNSimulator |
-| 27 | [ ] | atn_simulator.go | 41 | dfa.go: DFA; dfa_state.go: NewDFAState. Watch: E40 (object types whose signatures name `ATN`, `DFA`, `PredictionContextCache`) |
-| 28 | [ ] | ll1_analyzer.go | 219 | |
-| 29 | [ ] | dfa_state.go | 170 | lexer_action_executor.go: LexerActionExecutor |
-| 30 | [ ] | dfa.go | 175 | dfa_serializer.go: NewDFASerializer, NewLexerDFASerializer |
-| 31 | [ ] | dfa_serializer.go | 158 | |
+| 20 | [x] | atn.go | 177 | lexer_action.go: LexerAction; ll1_analyzer.go: NewLL1Analyzer. Still stubbed: LexerAction (empty). `nextTokens` with the real analyzer tested with file 28 (D120; the rest in D89) |
+| 21 | [x] | semantic_context.go | 464 | comparators.go: semctxEqInst; recognizer.go: Recognizer. Still stubbed: Recognizer (sempred, precpred). `newAND`/`newOR` tested end to end with file 25 (D84) |
+| 22 | [x] | prediction_context.go | 727 | comparators.go: pContextEqInst; prediction_context_cache.go: BasePredictionContextEMPTY, PredictionContextCache. Ported with file 23. Nothing left stubbed. Tested in D97, the comparator-dependent parts with file 25 |
+| 23 | [x] | prediction_context_cache.go | 48 | comparators.go: pContextEqInst. Ported with file 22. Nothing left stubbed; tested with file 25 (D97) |
+| 24 | [x] | atn_config.go | 332 | lexer_action_executor.go: LexerActionExecutor. Still stubbed: LexerActionExecutor (hash, equals). No `*Collectable` (D98) |
+| 25 | [x] | comparators.go | 150 | dfa_state.go: DFAState. Nothing stubbed (`dfaStateEqInst` is an `ObjEqComparator`) |
+| 26 | [x] | atn_config_set.go | 301 | atn_simulator.go: BaseATNSimulator. Nothing left stubbed. No `*Collectable` (D106). `optimizeConfigs` tested with file 27 (D117) |
+| 27 | [x] | atn_simulator.go | 41 | dfa.go: DFA; dfa_state.go: NewDFAState. Ported with file 29 (`ATNSimulatorError` is a module variable built with `NewDFAState`, so a panicking stub would stop module initialization). Nothing left stubbed |
+| 28 | [x] | ll1_analyzer.go | 219 | Nothing stubbed. Tested in D120 |
+| 29 | [x] | dfa_state.go | 170 | lexer_action_executor.go: LexerActionExecutor. Ported with file 27, before file 28. Still stubbed: LexerActionExecutor. No `*Collectable` (D112) |
+| 30 | [x] | dfa.go | 175 | dfa_serializer.go: NewDFASerializer, NewLexerDFASerializer. Still stubbed: DFASerializer, LexerDFASerializer, newDFASerializer, newLexerDFASerializer. Tested in D124; the text of a DFA with states comes with file 31 |
+| 31 | [ ] | dfa_serializer.go | 158 | Watch: `fmt.Sprint(s.predicates)` (`dfa_serializer.go:98`) prints Go's space-separated list where Java's `Arrays.toString` uses `, `; this reaches `<DumpDFA()>` output; expect a K entry (K70 decided the same for `DFAState.toString`) |
 | 32 | [ ] | error_listener.go | 100 | errors.go: RecognitionException; parser.go: Parser; recognizer.go: Recognizer. Watch: E40 (`ErrorListener.reportAmbiguity` and friends take `*DFA` and `*ATNConfigSet`, review R-14to21-3) |
 | 33 | [ ] | errors.go | 259 | lexer.go: Lexer; parser.go: Parser; recognizer.go: Recognizer |
 | 34 | [ ] | recognizer.go | 241 | |
 | 35 | [ ] | lexer.go | 426 | lexer_atn_simulator.go: ILexerATNSimulator |
 | 36 | [ ] | lexer_action.go | 452 | |
-| 37 | [ ] | lexer_action_executor.go | 173 | |
+| 37 | [ ] | lexer_action_executor.go | 173 | Watch: `Hash()`'s nil-receiver 61 can't be a method; callers test for nil, and `ATNConfig.lHash` uses Java's 0 (D101) |
 | 38 | [ ] | atn_deserializer.go | 684 | Watch: `verifyATN` is one Go `switch` where Java uses separate `if`s, so most decision states never reach Go's `case DecisionState:` check (review R-14to21, judgment call e); expect a K entry |
 | 39 | [ ] | common_token_stream.go | 450 | |
 | 40 | [ ] | lexer_atn_simulator.go | 677 | |

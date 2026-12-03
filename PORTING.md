@@ -5,7 +5,7 @@ Rules for mechanically porting the Go runtime to Ballerina, with Java as the sem
 Status: draft rules, revised after four external reviews (PORTING_REVIEW.md, PORTING_REVIEW_2.md, PORTING_REVIEW_3.md, PORTING_REVIEW_4.md). Most open questions were decided on 2026-11-30 (section 8). Items still marked **OPEN** need a decision before the code they affect is ported.
 
 Contents:
-1. Evidence: Ballerina 2201.14.2 experiments (E1 to E42)
+1. Evidence: Ballerina 2201.14.2 experiments (E1 to E45)
 2. Naming map
 3. Construct map
 4. Toolchain and runner facts
@@ -76,6 +76,9 @@ These programs were run on Ballerina 2201.14.2 (Swan Lake Update 14, language sp
 | E40 | A class returned by a method of an object type in the same type cycle | In the runtime package, declaring `ParserRuleContext.addTokenNode` to return the class `TerminalNodeImpl` (and `addErrorNode` to return `ErrorNodeImpl`), as Go does, made both classes stop being subtypes of `TerminalNode`, `ParseTree` and even `Tree`, including inside their own methods (`v.visitTerminal(self)`: `incompatible types: expected 'TerminalNode', found 'TerminalNodeImpl'`). The result depends on file order: with `parser_rule_context.bal` renamed to sort after `tree.bal`, the package compiled but the tests still failed. Making `TerminalNode`/`ErrorNode` non-distinct and filling out the `RecognitionException` stub did not help. Returning the object types `TerminalNode`/`ErrorNode` instead compiles cleanly. A one-file program and a two-file package with the same shape did **not** reproduce it, so the trigger is not fully known; it looks like a type-checker bug with classes inside a large recursive type cycle. Rule (section 3.5): object types return object types, not classes. Found while porting `parser_rule_context.go`, 2026-12-02. **Second case (2026-12-03):** with `ATNState.getATN()` returning the class `ATN` (Go's `*ATN`, which has no interface), and `ATN`'s fields typed as the state classes (`RuleStartState?[]`, `RuleStopState?[]`, `TokensStartState?[]`, `map<TokensStartState>`), the package compiled but in the tests `RuleStopState` was no longer a `Collectable` and `RuleStartState` no longer an `ATNState`. Typing those four fields with the object type `ATNState` made it compile and pass. A small package with the same shape (`e40c`) passed without the change. Rule (section 3.5): a class that an object type's method returns declares its fields with object types, not with classes that include an object type. **Reproduced (review R-14to21-3, re-checked 2026-12-03):** six-line single-file programs fail (`e40d`, `e40e`, `e40f`). The trigger needs a class `A` that includes an object type `I` and is resolved before a class `C` that appears in `I`'s method signatures, either as a **result or a parameter type**, or as the type of a field of a class in those signatures, while `C` has a field that leads back into the cycle (`TokImpl.parent: Ctx?`, `RuleStopState.base`). `C` then loses its own inclusions and stops being a subtype of every object type it includes. Moving `A` after `C` hides it, which is why it depends on file order; `distinct` makes no difference. The earlier small repros lacked the separate class `A`. Rules (section 3.5, broadened 2026-12-03 with approval): a class that includes an object type must not appear in an object type's method signature (the object type goes there instead), and a class that does appear, one that includes no object type (`Interval`, `IntervalSet`, `TokenSourceCharStreamPair`, `ATN`), must not have fields typed with a class that includes an object type. |
 | E41 | Type tests on classes with identical members | Classes are structural too: with two plain classes `PlainA` and `PlainB` that have the same fields and methods, `new PlainB() is PlainA` is true. Declared `distinct class`, the test is nominal (`DistB` is not `DistA`), and a distinct class still belongs to a non-distinct object type it includes (`is ATNState`). Checked while porting `atn_state.go`, whose `RuleStopState`, `BasicState` and `StarLoopbackState` have identical members, 2026-12-03. |
 | E42 | Nested `lock` statements, `return` inside `lock` | In non-isolated code, a function holding one `lock` statement can call a function that enters another `lock` statement without deadlocking, and `return` inside `lock` releases it (the program printed both results). `outer` is a keyword (`invalid token 'outer'` as a function name). Checked for `ATN.NextTokensNoContext`, which holds Go's `a.mu` for its whole body, 2026-12-03. |
+| E43 | Module-variable initialization order across files | In a two-file package, a module variable in the file that sorts first (`EMPTY = emptyLiteral()`) whose initializer reaches variables of the other file only through function calls (`calculateEmptyHash()` reading `emptyHash = computeHash()`, and an id counter) saw their initialized values: the compiler orders module-variable initializers by dependency, through function bodies, not by file. Separately, a class field's default can't call a non-isolated function (`invalid invocation of a non-isolated function in the initializer of an object field`), so a per-object id from a module counter must be assigned in each constructor. Checked for Go's `init()`-set `_emptyPredictionContextHash` (K10) and the context ids (D65), 2026-12-03. |
+| E44 | Narrowing after replacing nil with a default | `T? x = x0; if x is () { x = d; } x.m();` fails: `undefined function 'm' in type 'T?'`; the assignment inside the `if` doesn't narrow `x` afterwards. `T x = x0 is () ? d : x0;` compiles and runs. Found while porting `predictionContextFromRuleContext` (`prediction_context.go:300-302`), 2026-12-03. |
+| E45 | Inferred isolation of module variables | In `bal test`, reading the module variables `aConfCompInst`, `atnAltCfgEqInst`, `aConfEqInst` and `atnConfCompInst` (comparator instances whose classes have no mutable fields, never reassigned) failed: `invalid access of an 'isolated' variable outside a 'lock' statement`. `pContextEqInst` and `semctxEqInst`, which non-isolated module code already used, were not affected. The compiler infers a non-public module variable as isolated when nothing in the module stops it, so test code that reads such a variable needs its own instance (or a `lock`). The module's own non-isolated code was unaffected. Found while testing `comparators.go`, 2026-12-03. |
 | T1 | Build and run cost | See section 4. |
 
 ---
@@ -146,7 +149,7 @@ These programs were run on Ballerina 2201.14.2 (Swan Lake Update 14, language sp
 
 What E2 and E11 established:
 - Class inclusion `*BaseX` copies only field declarations: no bodies and no defaults (E2a, E2b). It gives no reuse.
-- Object-type inclusion `*Parser` in a class makes the compiler check that every method is implemented (E2a's error). **Rule: every class includes the object type(s) of the Go interfaces it implements, but only the most specific ones**, so missing methods are compile errors. Never also include a parent that a child already includes (`*CharStream` and `*IntStream` together is `redeclared symbol`, E23); the class is still a member of the parent type.
+- Object-type inclusion `*Parser` in a class makes the compiler check that every method is implemented (E2a's error). **Rule: every class includes the object type(s) of the Go interfaces it implements, but only the most specific ones**, so missing methods are compile errors. Never also include a parent that a child already includes (`*CharStream` and `*IntStream` together is `redeclared symbol`, E23); the class is still a member of the parent type. **Exception (approved 2026-12-03):** a class that the E40 rules in section 3.5 forbid from including an object type (it is the type of a field of a class that appears in an object type's method signature, e.g. `ATNConfig` in `ATNConfigSet`, which `ErrorListener` names) leaves out the `*I` of the Go interface it implements (`Collectable`) and is a member of it by its members alone (structural typing, E2e). Record each case.
 - Diamond inclusion is illegal (E2d). **Rule: when a Go interface embeds several non-`distinct` interfaces with a common parent, include one and write out the other members.** Structural typing keeps the class assignable to all of them. This **does not work for `distinct` types** (E11), so a `distinct` hierarchy must stay tree-shaped.
 - Structural `is` checks can give false positives (E2e). **Rule: where Go uses a type switch or type assertion to tell apart interfaces that are structurally equal or nested (e.g. `TerminalNode` vs `ErrorNode`), make those object types `distinct` and record it.** Only such type-tested hierarchies, checked type by type for diamonds (Q6, decided; making every type distinct is impractical, E11).
 
@@ -206,6 +209,7 @@ Mapping:
 |-----------|-----------|
 | Loop whose condition tests a local for nil (`for currentNode != nil`) while a nested loop assigns it (`tree.go:263-302`) | `while x !== () { ... }`, with `<T>x` where the body calls a method on `x`. A narrowing test (`!is ()`, `!= ()`) rejects the inner assignment (E39). Use the narrowing form whenever it compiles. (Added 2026-12-01.) |
 | Pointer or interface that may be nil | `T?`, tested with `x is ()` / `x !is ()`, which narrows the type **of a local variable only**. A field (`self.x`, `t.source.tokenSource`) is not narrowed (E22): copy it to a local first, `T? x = self.x; if x !is () { ... x ... }`, and write back to the field if the Go code assigns it. There is no `?.` on objects (E5a): write the explicit `if`. `?:` works. |
+| Go code that replaces a nil parameter or local with a default (`if outerContext == nil { outerContext = ParserRuleContextEmpty }`, `prediction_context.go:300-302`) | `T x = x0 is () ? d : x0;` (a parameter is renamed `x0` as in section 2), with Go's statement kept in a comment above it. The `if` form leaves `x` optional (E44). No D entry. (Added 2026-12-03.) |
 | nil slice or map that Go tests with `== nil` | `T[]?` / `map<T>?`. Otherwise use a non-optional, initialised `[]` / `{}`. Go's `len(x)` and `range x` accept nil, but Ballerina rejects `.length()` and `foreach` on `T[]?`: narrow a local copy first (E22), e.g. `int n = x is () ? 0 : x.length();`. |
 | Struct fields | Every class field gets Go's zero value as its default (`0`, `""`, `false`, `()` for pointers and interfaces, `[]`/`{}` only where the previous row allows), because a field with no default must be set in `init` (E2b). A field holding a struct by value is initialised with that struct's constructor. |
 | Struct literal or `new(T)` without a `NewT` function (`TokenSourceCharStreamPair`, `lexer.go:61`) | `T t = new;` followed by one assignment per field named in the literal, in the literal's order. The class `init` stays minimal (section 2). |
@@ -1005,7 +1009,7 @@ Decided 2026-11-30 unless dated otherwise, accepting the recommendations as writ
 - Java: `runtime/Ballerina/experiments/ref/CollCheck.java` (local only) printed the expected values
 - Ballerina: `runtime/Ballerina/tests/jcollect_test.bal`
 - Kind: added
-- Change: Checks of `JMap` (put, overwrite, get, delete, clear) and `JStore` (put returning the existing value, contains, values, sortedSlice) with colliding keys, against Java's `HashMap` and `Array2DHashSet`, and of `VisitRecord` as an identity map reused through the pool. Added after review R-14to21-1 and R-14to21-9: emptied buckets are deleted by `JStore.remove` and `JMap.delete` (a value put back goes last), `JStore.get` on a miss, `each`, `newJStore(())`, and two records reused through the pool in order. `visitRecordIsAnIdentityMap` still uses the stubbed `PredictionContext` (only its `id` field) until `prediction_context.go` (file 22) replaces it.
+- Change: Checks of `JMap` (put, overwrite, get, delete, clear) and `JStore` (put returning the existing value, contains, values, sortedSlice) with colliding keys, against Java's `HashMap` and `Array2DHashSet`, and of `VisitRecord` as an identity map reused through the pool. Added after review R-14to21-1 and R-14to21-9: emptied buckets are deleted by `JStore.remove` and `JMap.delete` (a value put back goes last), `JStore.get` on a miss, `each`, `newJStore(())`, and two records reused through the pool in order. `visitRecordIsAnIdentityMap` uses two equal but distinct prediction contexts (changed when `prediction_context.go` replaced the stub, file 22).
 - Reason: D63 departs from Go
 - Behaviour impact: none (not part of the built package)
 
@@ -1167,7 +1171,7 @@ Decided 2026-11-30 unless dated otherwise, accepting the recommendations as writ
 - Java: `runtime/Ballerina/experiments/ref/SemCtxCheck.java` (local only) printed the expected values
 - Ballerina: `runtime/Ballerina/tests/semantic_context_test.bal`
 - Kind: added
-- Change: Checks of `Predicate` and `PrecedencePredicate` hashes (including a negative and the largest precedence), equality, text and `compareTo` against Java's. Added after review R-14to21-9 (judgment call g): `precedencePredicatefilterPrecedencePredicates` with `JStore.remove` (D81) and the order after the reduced predicate is put back (D85), `AND`/`OR` equality of different lengths, their text (D82), the distinct classes (D80), and the fast paths of `and()`/`or()`, using a test comparator in place of the stubbed `semctxEqInst`. `newAND`/`newOR` themselves come with comparators.go (file 25).
+- Change: Checks of `Predicate` and `PrecedencePredicate` hashes (including a negative and the largest precedence), equality, text and `compareTo` against Java's. Added after review R-14to21-9 (judgment call g): `precedencePredicatefilterPrecedencePredicates` with `JStore.remove` (D81) and the order after the reduced predicate is put back (D85), `AND`/`OR` equality of different lengths, their text (D82), the distinct classes (D80), and the fast paths of `and()`/`or()`, using a test comparator in place of the stubbed `semctxEqInst`. Added with comparators.go (file 25): `newAND` and `newOR` end to end with `semctxEqInst` (precedence-only ANDs and ORs, the filter keeping the lowest or highest, duplicates, text), against the same Java run; the stand-in test comparator was removed.
 - Reason: D81 to D83 depart from Go
 - Behaviour impact: none (not part of the built package)
 
@@ -1214,6 +1218,321 @@ Decided 2026-11-30 unless dated otherwise, accepting the recommendations as writ
 - Kind: added
 - Change: Checks of `getExpectedTokens` (with and without contexts, through a rule transition's follow state, a context with a nil parent (K53, D79), no epsilon, a bad state number), `addState` (including nil), `defineDecisionState`, `getDecisionState` and `removeState` against Java's `ATN`. The next-token sets are cached on the states first, so no `LL1Analyzer` (still a stub) runs (review R-14to21-9, judgment call g).
 - Reason: D79 departs from Go
+- Behaviour impact: none (not part of the built package)
+
+### D90: the empty context's hash is computed before BasePredictionContextEMPTY
+- Go: `runtime/Go/antlr/v4/prediction_context.go:12-17` `_emptyPredictionContextHash`, `func init()`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/PredictionContext.java` `calculateEmptyHashCode`
+- Ballerina: `runtime/Ballerina/prediction_context.bal` `_emptyPredictionContextHash`
+- Kind: java-over-go
+- Change: The two statements of Go's `init()` become the variable's initializer, `murmurFinish(murmurInit(1), 0)`, and `init()` is kept as a comment. The module has no `init()` function.
+- Reason: K10, E43 (the compiler runs this initializer before `BasePredictionContextEMPTY`'s, which reads it through `calculateEmptyHash()`)
+- Behaviour impact: `BasePredictionContextEMPTY.hash()` is Java's 1364076727, where Go's was 0, so hashes of every context built on it match Java's. Checked in D97's test.
+
+### D91: prediction contexts are numbered
+- Go: n/a (`runtime/Go/antlr/v4/jcollect.go:582` keys `VisitRecord` by pointer)
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/PredictionContext.java` `globalNodeCount`, `id`
+- Ballerina: `runtime/Ballerina/prediction_context.bal` `PredictionContext.id`, `predictionContextNextId`, `nextPredictionContextId`; the constructors and `basePredictionContextEMPTYLiteral`
+- Kind: added
+- Change: A module-private field `id` and a module counter starting at 0, read and incremented under `lock`, as Java's `AtomicInteger`. Every constructor (`newEmptyPredictionContext`, `newBaseSingletonPredictionContext`, `newArrayPredictionContext`) and the `BasePredictionContextEMPTY` literal assign the next number; a field default can't do it (E43). Go's unused `BasePredictionContextglobalNodeCount` and `BasePredictionContextid` are kept verbatim and still unused (K6).
+- Reason: section 3.5 (`map[*X]Y`), D65
+- Behaviour impact: none; `VisitRecord` keeps equal contexts apart, as Go's pointer keys do. Checked in D66's and D97's tests.
+
+### D92: basePredictionContextEMPTYLiteral and the cache's JMap
+- Go: `runtime/Go/antlr/v4/prediction_context_cache.go:3-7, 13-20` `BasePredictionContextEMPTY`, `PredictionContextCache.cache`
+- Java: n/a
+- Ballerina: `runtime/Ballerina/prediction_context_cache.bal` `basePredictionContextEMPTYLiteral`, `PredictionContextCache.cache`
+- Kind: added
+- Change: The package-level struct literal becomes a module function that sets the three named fields (and the id, D91). `PredictionContextCache.cache`, a pointer in Go, is a non-optional `JMap` initialised with `new`, since `NewPredictionContextCache` always sets it (as `JPCMap.store`, D60).
+- Reason: section 3.5 (package-level struct literals, nil), E33
+- Behaviour impact: none
+
+### D93: PredictionContext.String becomes toString
+- Go: `runtime/Go/antlr/v4/prediction_context.go:222` `(*PredictionContext).String`
+- Java: n/a
+- Ballerina: `runtime/Ballerina/prediction_context.bal` `PredictionContext.toString`
+- Kind: naming
+- Change: Renamed per Q7. (`Type` is quoted as `'type`, per section 2.)
+- Reason: Q7, E12
+- Behaviour impact: none
+
+### D94: an array context prints each parent
+- Go: `runtime/Go/antlr/v4/prediction_context.go:259-263` `if !p.parents[i].isEmpty() { ... } else { s = s + "nil" }`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/ArrayPredictionContext.java` `toString`
+- Ballerina: `runtime/Ballerina/prediction_context.bal` `PredictionContext.toString`
+- Kind: java-over-go
+- Change: The test is for a nil parent, which prints `null`; any other parent prints after a space, `$` included. Go printed `nil` with no space for the empty parent. The text is built in a `string[]` and joined (section 3.4).
+- Reason: K25
+- Behaviour impact: `[5 $, $]` where Go printed `[5nil, $]`; only in trace and debug output. Checked in D97's test.
+
+### D95: the empty context merges as a singleton
+- Go: `runtime/Go/antlr/v4/prediction_context.go:324, 345-355, 96-98, 670-677` `merge`, `convertToArray`, `NewArrayPredictionContext`, `combineCommonParents`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/PredictionContext.java` `merge`, `calculateHashCode(PredictionContext[], int[])`, `combineCommonParents`; `ArrayPredictionContext(SingletonPredictionContext)`
+- Ballerina: `runtime/Ballerina/prediction_context.bal` `merge`, `convertToArray`, `newArrayPredictionContext`, `combineCommonParents`
+- Kind: java-over-go
+- Change: `merge` sends a pair of contexts that are each a singleton or the empty context to `mergeSingletons`, whose `mergeRoot` handles `$`. `convertToArray` turns `$` into `[$]` with a nil parent, as it does a singleton, instead of an array with no elements. `newArrayPredictionContext` hashes a nil parent as 0 instead of calling `hash()` on it. `combineCommonParents` leaves nil parents nil instead of putting them in the `JStore`. Each place is marked `// K58`.
+- Reason: K58 (decided 2026-12-03)
+- Behaviour impact: full-context merges keep `$`: `merge($, x)` gives `[x, $]` and `merge($, [x, y])` gives `[x, y, $]`, as in Java, where Go dropped `$`. This can change LL prediction near the end of the start rule (`FullContextParsing/*` and parser tests that fall back to LL). Checked in D97's test.
+
+### D96: only the EMPTY instance is the empty context
+- Go: `runtime/Go/antlr/v4/prediction_context.go:121-123` `Equals`; `runtime/Go/antlr/v4/prediction_context_cache.go:27-29` `add`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/EmptyPredictionContext.java` `equals`; `PredictionContextCache.java` `add`
+- Ballerina: `runtime/Ballerina/prediction_context.bal` `PredictionContext.'equals`; `runtime/Ballerina/prediction_context_cache.bal` `PredictionContextCache.add`
+- Kind: java-over-go
+- Change: `'equals` on the empty context returns false once the identity test has failed (Go's statements kept in a comment), and `add` tests `ctx === BasePredictionContextEMPTY` instead of `ctx.isEmpty()`.
+- Reason: K59 (decided 2026-12-03)
+- Behaviour impact: none through the runtime's callers (K59); `BasePredictionContextEMPTY.'equals([$])` and `'equals(())` are false, as in Java. Checked in D97's test.
+
+### D97: tests/prediction_context_test.bal
+- Go: n/a
+- Java: `runtime/Ballerina/experiments/ref/PcCheck.java` (local only) printed the expected values
+- Ballerina: `runtime/Ballerina/tests/prediction_context_test.bal`
+- Kind: added
+- Change: Checks of hashes (the empty context, singletons, arrays with a nil parent), text (singletons, arrays, `[$]`, a singleton with no parent), equality (including the empty context against `[$]` and nil), `isEmpty`/`hasEmptyPath`, merges in both modes that don't reach `combineCommonParents` (singletons with the same or different return states and parents, `$` with a singleton and with an array, the one-element trim to a singleton), `predictionContextFromRuleContext`, and distinct ids, against Java's classes. Added with comparators.go (file 25): merges that build arrays of three entries (with `combineCommonParents` sharing equal parents, `$` merged into an array, parents merged under equal tops), a merge cache, `PredictionContextCache`, and `getCachedBasePredictionContext` (K60: the result equals Java's, but keeps the original object where Java rebuilds it on the cached parent).
+- Reason: D90 and D94 to D96 depart from Go, and merges decide full-context prediction
+- Behaviour impact: none (not part of the built package)
+
+### D98: ATNConfig includes no object type
+- Go: `runtime/Go/antlr/v4/atn_config.go:21-31` `ATNConfig` (implements `Collectable[*ATNConfig]`)
+- Java: n/a
+- Ballerina: `runtime/Ballerina/atn_config.bal` `ATNConfig`
+- Kind: language
+- Change: The class has no `*Collectable`; its `hash` and `'equals` make it a `Collectable` by its members. `ATNConfigSet` (file 26), which `ErrorListener`'s methods name, holds `ATNConfig` fields.
+- Reason: E40 (section 3.5 rules), section 3.2 exception approved 2026-12-03
+- Behaviour impact: none; a missing method would no longer be a compile error at the class, only where an `ATNConfig` is used as a `Collectable`
+
+### D99: ATNConfig.String becomes toString
+- Go: `runtime/Go/antlr/v4/atn_config.go:216` `(*ATNConfig).String`
+- Java: n/a
+- Ballerina: `runtime/Ballerina/atn_config.bal` `ATNConfig.toString`
+- Kind: naming
+- Change: Renamed per Q7. `fmt.Sprintf("(%v,%v%v%v%v)", ...)` becomes concatenation, with `sprint` for the state and the semantic context, which may be nil.
+- Reason: Q7, E12, section 3.4
+- Behaviour impact: none
+
+### D100: lexer configurations compare as Java's do
+- Go: `runtime/Go/antlr/v4/atn_config.go:304-326` `(*ATNConfig).LEquals`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/LexerATNConfig.java` `equals(ATNConfig)`
+- Ballerina: `runtime/Ballerina/atn_config.bal` `ATNConfig.lEquals`
+- Kind: java-over-go
+- Change: When both executors are nil the method goes on to `pEquals` instead of returning true (marked `// K11`; the `switch` becomes `if`/`else if`/`else`, with an empty first branch). A new test returns false when the other configuration's `cType` is not `lexerConfig` (`// K61`).
+- Reason: K11, K61 (decided 2026-12-03)
+- Behaviour impact: lexer configurations with no actions are equal only when their state, alt, contexts and suppression flag are too, as in Java; Go treated all of them as equal, which can merge distinct configurations in the lexer's configuration sets and DFA states. Checked in D102's test.
+
+### D101: a nil lexer action executor hashes as 0
+- Go: `runtime/Go/antlr/v4/atn_config.go:297` `a.lexerActionExecutor.Hash()`, with `runtime/Go/antlr/v4/lexer_action_executor.go:143-147` returning 61 for a nil receiver
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/LexerATNConfig.java` `hashCode` (`MurmurHash.update(hashCode, lexerActionExecutor)`, 0 for null)
+- Ballerina: `runtime/Ballerina/atn_config.bal` `ATNConfig.lHash`
+- Kind: java-over-go
+- Change: Ballerina can't call a method on nil, so the nil test moves to the call site, and it uses Java's 0 instead of Go's 61.
+- Reason: Q8 (Java's hash values)
+- Behaviour impact: lexer configuration hashes equal Java's; hashes don't reach output. Checked in D102's test.
+
+### D102: tests/atn_config_test.bal
+- Go: n/a
+- Java: `runtime/Ballerina/experiments/ref/AtnConfigCheck.java` (local only) printed the expected values
+- Ballerina: `runtime/Ballerina/tests/atn_config_test.bal`
+- Kind: added
+- Change: Checks of parser and lexer configuration hashes (with a predicate as the semantic context, since Java hashes its empty one by identity, K56), text (with and without contexts, a predicate and `up=`), copies of the alt, depth and suppression flag, equality (state, alt, context, nil contexts, suppression, nil, lexer vs parser), the non-greedy flag through decision states, and the panic for a nil semantic context (K62), against Java's `ATNConfig` and `LexerATNConfig`. Java's lexer configurations get the predicate by reflection.
+- Reason: D100 and D101 depart from Go
+- Behaviour impact: none (not part of the built package)
+
+### D103: comparators without generics
+- Go: `runtime/Go/antlr/v4/comparators.go:22-150` `ObjEqComparator[T]`, `SemCComparator[T]`, `ATNConfigComparator[T]`, `ATNAltConfigComparator[T]`, `BaseATNConfigComparator[T]` and the instances
+- Java: `ObjectEqualityComparator`, `ATNConfigSet.ConfigEqualityComparator`, `PredictionMode.AltAndContextConfigEqualityComparator` (no counterpart for `BaseATNConfigComparator`)
+- Ballerina: `runtime/Ballerina/comparators.bal`
+- Kind: language
+- Change: Each comparator is one class that includes `Comparator`, whose methods take `any` (D60). `ObjEqComparator` casts its arguments to `Collectable`; the three configuration comparators cast them to `ATNConfig` locals `c1`, `c2` (or `c`) after Go's identity and nil tests, and Go's `o1`/`o2` become those locals in the rest of the body. The instances are module variables built with `new`, one `ObjEqComparator` per Go instantiation. `SemCComparator`, an empty generic struct that nothing uses, is an empty public class.
+- Reason: Q4, D60
+- Behaviour impact: none
+
+### D104: configLookup hash with Java's 32-bit arithmetic
+- Go: `runtime/Go/antlr/v4/comparators.go:78-85` `(*ATNConfigComparator).Hash1`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/ATNConfigSet.java` `ConfigEqualityComparator.hashCode`
+- Ballerina: `runtime/Ballerina/comparators.bal` `ATNConfigComparator.hash1`
+- Kind: java-over-go
+- Change: Each `31*hash + x` becomes `add32(mul32(31, hash), x)`.
+- Reason: K27, Q8
+- Behaviour impact: hashes equal Java's (e.g. 1457127643 for state 4, alt 1000000 and `{1:3}?`, where Go's 64-bit value differs); hashes don't reach output. Checked in D105's test.
+
+### D105: tests/comparators_test.bal
+- Go: n/a
+- Java: `runtime/Ballerina/experiments/ref/CompCheck.java` (local only) printed the expected values
+- Ballerina: `runtime/Ballerina/tests/comparators_test.bal`
+- Kind: added
+- Change: Checks of `ATNConfigComparator` (hash, including a large alt, and equality ignoring the context), `ATNAltConfigComparator` (hash, equality ignoring the alt) and `ObjEqComparator` against Java's `ConfigEqualityComparator`, `AltAndContextConfigEqualityComparator` (read by reflection) and `ObjectEqualityComparator`, plus `BaseATNConfigComparator` and K63's panic on nil. The test builds its own comparator instances (E45).
+- Reason: D104 departs from Go
+- Behaviour impact: none (not part of the built package)
+
+### D106: ATNConfigSet includes no object type
+- Go: `runtime/Go/antlr/v4/atn_config_set.go:14-56` `ATNConfigSet`
+- Java: n/a
+- Ballerina: `runtime/Ballerina/atn_config_set.bal` `ATNConfigSet`
+- Kind: language
+- Change: No `*Collectable`; `hash` and `'equals` make the class a `Collectable` by its members, since `ErrorListener`'s methods name it.
+- Reason: E40, section 3.2 exception (approved 2026-12-03, D98)
+- Behaviour impact: none
+
+### D107: ATNConfigSet.String becomes toString
+- Go: `runtime/Go/antlr/v4/atn_config_set.go:259` `(*ATNConfigSet).String`
+- Java: n/a
+- Ballerina: `runtime/Ballerina/atn_config_set.bal` `ATNConfigSet.toString`
+- Kind: naming
+- Change: Renamed per Q7; Go's `s +=` loop pushes onto a `string[]` that is joined (section 3.4).
+- Reason: Q7, E12
+- Behaviour impact: none
+
+### D108: configuration-set equality follows Java
+- Go: `runtime/Go/antlr/v4/atn_config_set.go:25, 192-214` `configs`, `(*ATNConfigSet).Equals`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/ATNConfigSet.java` `configs`, `equals`
+- Ballerina: `runtime/Ballerina/atn_config_set.bal` `ATNConfigSet.configs`, `ATNConfigSet.'equals`
+- Kind: java-over-go
+- Change: `conflictingAlts` is compared with `===` instead of Go's switch, which compared the values when both were set (Go's switch is kept in a comment; `// K65`). `configs` is a non-optional `ATNConfig[]` starting as `[]`, and Go's `b.configs != nil` term is dropped (`// K66`).
+- Reason: K65, K66 (decided 2026-12-03)
+- Behaviour impact: two sets with equal but distinct conflicting-alt sets are unequal, as in Java, so the parser adds a new DFA state where Go reused an existing one; the DFA that `<DumpDFA()>` prints can differ (K65). Two empty sets are equal (unreachable, K66). Checked in D111's test.
+
+### D109: configuration-set hash with Java's 32-bit arithmetic
+- Go: `runtime/Go/antlr/v4/atn_config_set.go:228-234` `hashCodeConfigs`
+- Java: `java.util.ArrayList.hashCode`, called by `ATNConfigSet.hashCode`
+- Ballerina: `runtime/Ballerina/atn_config_set.bal` `ATNConfigSet.hashCodeConfigs`
+- Kind: java-over-go
+- Change: `31*h + config.Hash()` becomes `add32(mul32(31, h), config.hash())`.
+- Reason: K27, Q8
+- Behaviour impact: hashes equal Java's; Go's 64-bit sum would also overflow and panic in Ballerina (section 3.1). Checked in D111's test.
+
+### D110: read-only messages
+- Go: `runtime/Go/antlr/v4/atn_config_set.go:84, 155, 238, 252`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/ATNConfigSet.java` `add`, `optimizeConfigs`, `clear`, `contains`
+- Ballerina: `runtime/Ballerina/atn_config_set.bal` `add`, `optimizeConfigs`, `contains`, `clear`
+- Kind: java-over-go
+- Change: The panics carry Java's messages, `This set is readonly` and `This method is not implemented for readonly sets.`, with Go's tests unchanged (`// K67`).
+- Reason: K67 (decided 2026-12-03)
+- Behaviour impact: none through the runtime (K67). Checked in D111's test.
+
+### D111: tests/atn_config_set_test.bal
+- Go: n/a
+- Java: `runtime/Ballerina/experiments/ref/ConfigSetCheck.java` (local only) printed the expected values
+- Ballerina: `runtime/Ballerina/tests/atn_config_set_test.bal`
+- Kind: added
+- Change: Checks of adding and merging (contexts, depth, suppression, `dipsIntoOuterContext`), text with every flag, hash (also of a read-only set), `alts`, `getStates`, `getPredicates`, equality (equal and shared conflicting alts, `uniqueAlt`, empty sets, `fullCtx`, order), a full-context set keeping `$` (K58), `contains`, `clear`, the read-only messages and the lexer's ordered set, against Java's `ATNConfigSet` and `OrderedATNConfigSet`. `optimizeConfigs` itself is tested with atn_simulator.go (file 27, D117).
+- Reason: D108 to D110 depart from Go
+- Behaviour impact: none (not part of the built package)
+
+### D112: DFAState includes no object type; its configs are never nil
+- Go: `runtime/Go/antlr/v4/dfa_state.go:46-91, 96-104` `DFAState`, `NewDFAState`, `GetAltSet`
+- Java: n/a
+- Ballerina: `runtime/Ballerina/dfa_state.bal` `DFAState`
+- Kind: language
+- Change: No `*Collectable`, since `DFA`, which `IATNSimulator`'s methods name, holds `DFAState` fields; `hash` and `'equals` make it a `Collectable` by its members. `configs`, a pointer that `NewDFAState` always sets, is a non-optional `ATNConfigSet` initialised with `new` (as `JPCMap.store`, D60), so `GetAltSet`'s `d.configs != nil` test is dropped with a comment. `edges` stays `DFAState?[]?`, since Go tests it for nil; `setIthEdge` writes through a local, and an index past the end lengthens the array (E16) where Go panics, as in D88; Go's callers only write within the length they made.
+- Reason: E40, section 3.2 exception (D98); section 3.5 (nil)
+- Behaviour impact: none
+
+### D113: DFAState.String and PredPrediction.String become toString
+- Go: `runtime/Go/antlr/v4/dfa_state.go:22, 136` `(*PredPrediction).String`, `(*DFAState).String`
+- Java: n/a
+- Ballerina: `runtime/Ballerina/dfa_state.bal` `PredPrediction.toString`, `DFAState.toString`
+- Kind: naming
+- Change: Renamed per Q7; `fmt.Sprintf("%d:%s%s", ...)` becomes concatenation, and `fmt.Sprint(p.pred)` becomes `sprint`, since the predicate may be nil.
+- Reason: Q7, E12, section 3.4
+- Behaviour impact: none
+
+### D114: a DFA state's predicates print as Java's list
+- Go: `runtime/Go/antlr/v4/dfa_state.go:139-141` `"=>" + fmt.Sprint(d.predicates)`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/dfa/DFAState.java` `toString` (`Arrays.toString(predicates)`)
+- Ballerina: `runtime/Ballerina/dfa_state.bal` `DFAState.toString`
+- Kind: java-over-go
+- Change: The predictions are joined with `", "` inside brackets (`// K70`), where Go's `fmt.Sprint` separated them with a space.
+- Reason: K70 (decided 2026-12-03)
+- Behaviour impact: `=>[({1:2}?, 1), ({1:3}?, 2)]` where Go printed `=>[({1:2}?, 1) ({1:3}?, 2)]`; debug and trace output only. Checked in D117's test.
+
+### D115: BaseATNSimulator field renames
+- Go: `runtime/Go/antlr/v4/atn_simulator.go:17-18` fields `sharedContextCache`, `decisionToDFA`
+- Java: n/a
+- Ballerina: `runtime/Ballerina/atn_simulator.bal` `sharedContextCache_`, `decisionToDFA_`
+- Kind: naming
+- Change: Trailing underscore on both fields, which clash with the `sharedContextCache()` and `decisionToDFA()` methods (`IATNSimulator`).
+- Reason: Q7, E7 (collisions)
+- Behaviour impact: none (unexported)
+
+### D116: getCachedContext locks the shared cache
+- Go: `runtime/Go/antlr/v4/atn_simulator.go:21-29` `(*BaseATNSimulator).getCachedContext`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/ATNSimulator.java` `getCachedContext` (`synchronized (sharedContextCache)`)
+- Ballerina: `runtime/Ballerina/atn_simulator.bal` `BaseATNSimulator.getCachedContext`
+- Kind: java-over-go
+- Change: The `VisitRecord` and the call to `getCachedBasePredictionContext` sit inside a `lock { }` statement (`// K68`). Java locks the cache object; the `lock` statement is one lock for all callers, so simulators with different caches also wait for each other. Go's `getCachedContext` also never releases its `VisitRecord` to the pool; that is kept.
+- Reason: K68 (decided 2026-12-03), section 3.6
+- Behaviour impact: none in the single-threaded test driver; concurrent recognizers sharing a cache are safe, as in Java
+
+### D117: tests/dfa_state_test.bal
+- Go: n/a
+- Java: `runtime/Ballerina/experiments/ref/DfaStateCheck.java` (local only) printed the expected values
+- Ballerina: `runtime/Ballerina/tests/dfa_state_test.bal`
+- Kind: added
+- Change: Checks of a DFA state's text (plain, accepting, with predicates and with none), hash, equality, `PredPrediction`'s text, the error state's number, `getCachedContext` without and with a cache, and `ATNConfigSet.optimizeConfigs` through a simulator (deferred from D111; K60: the first context keeps its own parent where Java rebuilds it on the cached one), against Java's `DFAState` and `ATNSimulator`; plus Go's `getAltSet` (K69), the default set's `fullCtx` (K71) and the edge helpers.
+- Reason: D114 and D116 depart from Go
+- Behaviour impact: none (not part of the built package)
+
+### D118: lookahead pushes the follow state once
+- Go: `runtime/Go/antlr/v4/ll1_analyzer.go:207-218` `(*LL1Analyzer).look3`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/LL1Analyzer.java` `_LOOK` (the `RuleTransition` branch)
+- Ballerina: `runtime/Ballerina/ll1_analyzer.bal` `LL1Analyzer.look3`
+- Kind: java-over-go
+- Change: `look3` descends with the context `look1` built; Go's second `SingletonBasePredictionContextCreate(ctx, t1.followState...)` is kept as a comment (`// K72`).
+- Reason: K72 (decided 2026-12-03)
+- Behaviour impact: the analysis returns to a rule call's follow state once, as in Java; Go returned twice, which repeated work and could follow rule transitions the first visit skipped. No difference in the resulting sets is known. Checked in D120's test.
+
+### D119: LL1Analyzer's deferred calls and its state parameters
+- Go: `runtime/Go/antlr/v4/ll1_analyzer.go:158-163, 211-213` (two `defer func() {...}()`); `look1`, `look2` parameters `s ATNState`
+- Java: `LL1Analyzer.java` `_LOOK` (`try`/`finally`)
+- Ballerina: `runtime/Ballerina/ll1_analyzer.bal` `LL1Analyzer.look1`, `look2`, `look3`, `getDecisionLookahead`
+- Kind: language
+- Change: Each deferred call runs explicitly where the function ends: the re-add of the rule index after the loop over the stack tops in `look1`, before its `return`, and the removal after the recursive `look1` call in `look3` (section 3.3); a panic in between would skip them, where Go's `defer` and Java's `finally` would still run. `look1` takes a non-optional `ATNState s`, and its callers cast the targets and return states they pass (Go would fail on a nil state at its first method call, except when `stopState` is also nil); `look2` keeps Go's unused first parameter as `_p1`. `getDecisionLookahead` holds `look[alt]` in a local, since the array element is `IntervalSet?`.
+- Reason: section 3.3 (`defer`), section 3.5 (nil), section 2 (blank parameter)
+- Behaviour impact: none
+
+### D120: tests/ll1_analyzer_test.bal
+- Go: n/a
+- Java: `runtime/Ballerina/experiments/ref/Ll1Check.java` (local only) printed the expected values
+- Ballerina: `runtime/Ballerina/tests/ll1_analyzer_test.bal`
+- Kind: added
+- Change: On a hand-built ATN of three rules (an optional token, a call to a nullable rule whose stop state leads back to the follow state, a recursive rule, a wildcard, a not-set and a predicate), checks of `look` without a context, with a stop state, with a context and with the root context, of `getDecisionLookahead` (including a predicate target and `()`), and of `ATN.nextTokens` and `getExpectedTokens` with the real analyzer (deferred from D89), against Java's `LL1Analyzer` and `ATN`.
+- Reason: D118 departs from Go, and the analyzer gives the expected-token sets that error messages print
+- Behaviour impact: none (not part of the built package)
+
+### D121: DFA.String(literalNames, symbolicNames) becomes toString; typed results
+- Go: `runtime/Go/antlr/v4/dfa.go:161, 120-157` `(*DFA).String`, `Len`, `Get`, `Put`, `sortedStates`
+- Java: n/a
+- Ballerina: `runtime/Ballerina/dfa.bal` `DFA.toString`, `len`, `get`, `put`, `sortedStates`
+- Kind: naming
+- Change: `String(literalNames, symbolicNames)` becomes `toString` with the same parameters (Q7, E30). `Get` and `Put` cast the `JStore`'s `any` results to `DFAState?`, and `sortedStates` copies the sorted `any[]` into a `DFAState[]` with a cast per element (D60).
+- Reason: Q7, E30, Q4
+- Behaviour impact: none
+
+### D122: precedence start-state messages
+- Go: `runtime/Go/antlr/v4/dfa.go:58, 75`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/dfa/DFA.java` `getPrecedenceStartState`, `setPrecedenceStartState`
+- Ballerina: `runtime/Ballerina/dfa.bal` `getPrecedenceStartState`, `setPrecedenceStartState`
+- Kind: java-over-go
+- Change: Both panics carry Java's message, `Only precedence DFAs may contain a precedence start state.` (`// K74`).
+- Reason: K74 (decided 2026-12-03)
+- Behaviour impact: none through the runtime (K74). Checked in D124's test.
+
+### D123: setPrecedenceStartState locks and grows the edges by copying
+- Go: `runtime/Go/antlr/v4/dfa.go:82-91` `(*DFA).setPrecedenceStartState`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/dfa/DFA.java` `setPrecedenceStartState` (`synchronized (s0)`, `Arrays.copyOf`)
+- Ballerina: `runtime/Ballerina/dfa.bal` `DFA.setPrecedenceStartState`
+- Kind: java-over-go
+- Change: The growth and the write sit inside a `lock { }` statement (`// K75`; one lock for all DFAs, where Java locks each `s0`). Go's `append(s0.getEdges(), make([]*DFAState, n)...)` becomes a copy of the edges (nil counts as empty) lengthened with `setLength` on the fresh copy, which fills with `()` (E26 does not apply to a fresh array), as Java's `Arrays.copyOf` does.
+- Reason: K75 (decided 2026-12-03), section 3.5 (splices are recorded), section 3.6
+- Behaviour impact: none in the single-threaded test driver; parsers sharing a DFA are safe, as in Java. Checked in D124's test.
+
+### D124: tests/dfa_test.bal
+- Go: n/a
+- Java: `runtime/Ballerina/experiments/ref/DfaCheck.java` (local only) printed the expected values
+- Ballerina: `runtime/Ballerina/tests/dfa_test.bal`
+- Kind: added
+- Change: Checks of a precedence DFA's start state and its per-precedence start states (growing, negative precedence, missing entries), a plain DFA's panics (K74) and empty text, `len`, `get`, `put` and `sortedStates`, against Java's `DFA`, plus Go's `setPrecedenceDfa` (K73). The text of a DFA with states comes with `dfa_serializer.go` (file 31).
+- Reason: D122 and D123 depart from Go
 - Behaviour impact: none (not part of the built package)
 
 ---
@@ -1329,3 +1648,47 @@ Found by review R-14to21-4 of files 14 to 21, 2026-12-03, verified.
 - **K55** Parent of an interpreter context (`parser_rule_context.go:412-421`): Go's `NewBaseInterpreterRuleContext(parent BaseInterpreterRuleContext, ...)` takes the struct by value, so the parent can't be nil and must be an interpreter context; the port takes a non-optional `BaseInterpreterRuleContext`. Java's `InterpreterRuleContext(ParserRuleContext parent, int invokingStateNumber, int ruleIndex)` (`InterpreterRuleContext.java`) takes any context or null, so a root interpreter context can be built. Nothing in Go calls the function (Go has no `ParserInterpreter`), so it is visible only through direct use. Options: (a) follow Java: `ParserRuleContext? parent`; (b) keep Go's parameter type. Recommendation: (a). [status: decided 2026-12-03: follow Java]
 - **K56** The "no predicate" context (`semantic_context.go:80`): Go's `SemanticContextNone` is `NewPredicate(-1, -1, false)`, so it is a `Predicate`, equals any other `Predicate(-1, -1, false)`, prints `{-1:-1}?`, hashes as that predicate, and its `evaluate` calls `parser.sempred((), -1, -1)`. Java's `SemanticContext.Empty.Instance` is its own class: `eval` returns false, it equals only itself, it is not a `Predicate`, and its hash and text are `Object`'s. Every runtime caller tests for it by identity before using it (`== SemanticContextNone`: `ATNConfig.String`, the simulators' predicate evaluation), and no predicate in a serialized ATN has rule index -1, so the difference is visible only through direct use. Options: (a) follow Java: a separate `distinct class` for the empty context; (b) keep Go's predicate. Recommendation: (b), and close it as no observable difference, like K37. [status: closed 2026-12-03: no observable difference; Go's predicate kept]
 - **K57** Hash seeds of `AND` and `OR` (`semantic_context.go:308-322`): Go seeds the MurmurHash with 37 and 41. Java seeds it with `AND.class.hashCode()` and `OR.class.hashCode()` (`SemanticContext.java`), identity hashes that change between JVM runs, so Java's values can't be reproduced. Hash values don't reach any output. Options: (a) keep Go's fixed seeds; (b) none (Java's seed is not reproducible). Recommendation: (a), and close it as no observable difference. [status: closed 2026-12-03: no observable difference; Go's seeds kept]
+
+Found while porting `prediction_context.go` (file 22), 2026-12-03, all verified. K10 (EMPTY's hash) and K25's `ArrayPredictionContext.String()` item already decide two other differences in the file (follow Java).
+
+- **K58** Merging the empty context in full-context mode (`prediction_context.go:316-355, 90-110, 502-524, 667-678`): Java's `EmptyPredictionContext` extends `SingletonPredictionContext`, so `merge($, x)` of two singletons goes to `mergeSingletons`, where `mergeRoot` (with `rootIsWildcard` false) builds `[x, $]` (parents `[x.parent, null]`); and `merge($, [x,y])` converts `$` to the one-element array `[$]` with a null parent (`new ArrayPredictionContext(SingletonPredictionContext)`), so the merge gives `[x, y, $]`. Go dispatches to `mergeSingletons` only when both have `pcType == PredictionContextSingleton`, which `BasePredictionContextEMPTY` (`pcType` Empty) never has, and `convertToArray` turns `$` into a zero-length array. So in Go full-context merges with `$` drop it: `merge(x, $)` gives `[x]` (the array form of `x`), and `merge($, [x,y])` gives `[x, y]`. Go's `mergeRoot` branches that build `[x, $]` are therefore dead, and would panic if reached, since `NewArrayPredictionContext` calls `Hash()` on the nil parent (Java's `MurmurHash.update(hash, null)` uses 0). `$` in a full-context configuration means that prediction can reach the end of the start rule; the parser simulator's `closure_` follows it at rule stop states (`parser_atn_simulator.go:1020-1022`), and `hasEmptyPath` tests it. Observable difference: full-context (LL) prediction, which every parser test can fall back to after an SLL conflict, can see different reach sets when one configuration has reached the end of the start rule and an equal one hasn't; that can change decisions, ambiguity and context-sensitivity reports near EOF. Tests that may exercise it: `FullContextParsing/*` (15, e.g. `SLLSeesEOFInLLGrammar`, `CtxSensitiveDFA_*`, `AmbigYieldsCtxSensitiveDFA`), and any parser descriptor with an SLL conflict. Options: (a) follow Java: `merge` sends a pair of singleton-or-empty contexts to `mergeSingletons`; `convertToArray` converts `$` as it converts a singleton (`[$]`, nil parent); `NewArrayPredictionContext` hashes a nil parent as 0; `combineCommonParents` leaves nil parents nil (Java's `HashMap` accepts a null key; Go's `JStore` would call `Hash()` on nil); (b) follow Go. Recommendation: (a). [status: decided 2026-12-03: follow Java]
+- **K59** Which contexts count as `$` (`prediction_context.go:120-123`, `prediction_context_cache.go:27-29`): Go's `Equals` on the empty context returns true for any context whose `isEmpty()` is true, and for a nil pointer, and `PredictionContextCache.add` returns `BasePredictionContextEMPTY` for any `isEmpty()` context. Java's `EmptyPredictionContext.equals` is `this == o`, and `PredictionContextCache.add` tests `ctx == EmptyPredictionContext.Instance`. The only other contexts with `isEmpty()` true are arrays whose first return state is `$`, i.e. `[$]`, since `$` is always last; under K58 (a) `[$]` exists only inside `merge` as the converted form of `$`, and `mergeArrays` never returns it (two `[$]`s merge to one element, which `SingletonBasePredictionContextCreate` turns back into `$`). A nil argument never reaches `Equals` (`pcSliceEqual` compares return states first, and `$` always goes with a nil parent). So the difference is unreachable through the runtime's callers. Options: (a) follow Java (`Equals` on the empty context is identity only; `add` tests `ctx === BasePredictionContextEMPTY`); (b) keep Go. Recommendation: (a): two one-line changes, and a nil argument gets Java's `false` rather than having to choose between Go's typed-nil `true` and its nil-interface panic. [status: decided 2026-12-03: follow Java]
+- **K60** Identity vs equality after a merge or a cache lookup (`prediction_context.go:410-415, 698`): Java's `mergeSingletons` returns `a` only when the merged parent **is** `a.parent` (`==`), and `getCachedContext` rebuilds a context when a cached parent **is not** the original (`!=`). Go uses `Equals` in both places. When the merged or cached parent is equal but not identical, Java returns or builds a new context that equals the one Go returns (same return states, equal parents, same hash), and Java's `mergeSingletons` also records it in the merge cache, which Go doesn't. In Go, `getCachedBasePredictionContext` never rebuilds, since the cache only returns contexts equal to the original. The results are equal by `equals` and `hash`; only object identity and memory sharing differ, and no runtime code tests contexts by identity except `VisitRecord` inside `getCachedBasePredictionContext` itself. Options: (a) follow Java (`===` / `!==`); (b) keep Go. Recommendation: (b), and close it as no observable difference. [status: closed 2026-12-03: no observable difference; Go's Equals kept]
+
+Found while porting `atn_config.go` (file 24), 2026-12-03, both verified. K11 (lexer equality with nil executors) already decides the main difference in the file (follow Java).
+
+- **K61** A lexer configuration compared with a parser configuration (`atn_config.go:304-326`): Java's `LexerATNConfig.equals` returns false when the other is not a `LexerATNConfig`. Go's `LEquals` only checks that the other is an `*ATNConfig`, so a lexer configuration can equal a parser configuration with the same state, alt, contexts and no executor. Lexer and parser configurations never meet in one set or DFA, so the difference is unreachable through the runtime's callers. Options: (a) follow Java: return false when the other's `cType` is not `lexerConfig`; (b) keep Go. Recommendation: (a), a one-line test, consistent with K59. [status: decided 2026-12-03: follow Java]
+- **K62** A nil semantic context (`atn_config.go:40-42, 179, 211, 223-225, 295`): Go's `NewATNConfig5` panics on a nil semantic context ("semanticContext cannot be nil"), `String` prints `,<nil>` for one, and `PHash`, `LHash` and `PEquals` would panic calling methods on it. Java's constructors accept null, `toString` skips a null semantic context, `hashCode` uses 0 for it (`MurmurHash.update(hash, null)`), and `equals` throws. Every constructor that the runtime calls gets a non-nil semantic context (`SemanticContextNone`, a copy of another configuration's, or a result of `SemanticContextandContext`, which never returns nil for non-nil input), so the difference is unreachable. Options: (a) follow Java; (b) keep Go. Recommendation: (b), and close it as no observable difference: Go's panic catches a bug earlier than Java's later failure. [status: closed 2026-12-03: no observable difference; Go kept] (Added after the decision, the same case for the prediction context: `LHash` calls `Hash()` on the context without a nil test, where Java hashes null as 0; every lexer configuration has a context, so the port casts and panics as Go does.)
+
+Found while porting `comparators.go` (file 25), 2026-12-03, verified. K27 already decides `ATNConfigComparator.Hash1`'s 64-bit `31*h + x` (Java's 32-bit values, Q8).
+
+- **K63** Nil values in the comparators (`comparators.go:37-46, 98-119`): `ObjEqComparator` calls `Equals` and `Hash` on its argument, so a nil value panics in Go (for `*PredictionContext`, `Equals` on a nil receiver returns true only for another nil), and `ATNAltConfigComparator` calls `Equals`/`Hash` on a configuration's context without a nil test. Java's `ObjectEqualityComparator` treats null as equal only to null and hashes it as 0, and `AltAndContextConfigEqualityComparator.hashCode` hashes a null context as 0 (its `equals` throws, as Go does). No runtime caller passes nil: the collections hold configurations, states, DFA states, semantic contexts and prediction contexts that are never nil, parser configurations always have a context, and the only nil prediction contexts, the `$` parents, are kept out of `combineCommonParents`' store (K58, D95). Options: (a) follow Java (nil tests in `ObjEqComparator` and `ATNAltConfigComparator.Hash1`); (b) keep Go (the port's casts panic on nil). Recommendation: (b), and close it as no observable difference, like K62. [status: closed 2026-12-03: no observable difference; Go kept]
+
+Found while porting `atn_config_set.go` (file 26), 2026-12-03, all verified. K27 already decides `hashCodeConfigs`' 64-bit `31*h + x` (Java's 32-bit values, Q8); Go's 64-bit sum would also overflow and panic in Ballerina.
+
+- **K64** Merging the outer-context depth (`atn_config_set.go:112-117`): Java packs the precedence-filter flag into `reachesIntoOuterContext` as bit `0x40000000` and `add` takes `Math.max` of the raw values (`ATNConfigSet.java:159-164`); Go keeps the flag in its own field and takes the max of the depths. When exactly one of the two configurations has the flag, Java keeps that one's depth, even if the other's is larger; Go keeps the larger depth. The flag is set only together with a depth increment (`ParserATNSimulator.java:1537-1546`, `parser_atn_simulator.go:1140-1148`), so a flagged configuration always has depth 1 or more, and both give a depth above 0 in the same cases. The runtime only tests the depth for `> 0` (`ATNConfigSet.add`, `getAltThatFinishedDecisionEntryRule`); the exact number appears only in `ATNConfig.toString`'s `up=N`, which only debug and trace output prints. Options: (a) follow Java (compare the depths with the flag counted as `0x40000000`, and copy the larger one's depth); (b) keep Go. Recommendation: (b), and close it as no observable difference. [status: closed 2026-12-03: no observable difference; Go kept]
+- **K65** Comparing `conflictingAlts` in `Equals` (`atn_config_set.go:200-206`): Java's `equals` compares the two `BitSet` references (`this.conflictingAlts == other.conflictingAlts`, `ATNConfigSet.java`); Go compares their values when both are set. `ParserATNSimulator.computeTargetState` gives every new DFA state with an SLL conflict a freshly computed `conflictingAlts` (`ParserATNSimulator.java`, `parser_atn_simulator.go:379`), so in Java such a state never equals an existing one and `addDFAState` adds it as a new state, while Go reuses the existing state when the configurations and the conflicting alts are equal. The DFA's shape then differs, and 11 descriptors print the parser DFA with `<DumpDFA()>` (`FullContextParsing/AmbigYieldsCtxSensitiveDFA`, `CtxSensitiveDFA_1`, `_2`, `CtxSensitiveDFATwoDiffInput`, `FullContextIF_THEN_ELSEParse_1` to `_6`, `SLLSeesEOFInLLGrammar`). Whether any of them reaches an equal conflict state by two paths is not known; Go passes all 11. Options: (a) follow Java (`===`); (b) keep Go. Recommendation: (a): the expected DFA dumps come from Java. [status: decided 2026-12-03: follow Java]
+- **K66** An empty set's `configs` (`atn_config_set.go:25, 207`): Go's `configs` is nil until the first `Add`, and `Equals` requires `b.configs != nil`, so two distinct empty sets are unequal; Java's `configs` is always a list, so they are equal. Empty sets are compared only through DFA states, and the runtime never puts a DFA state with an empty set into a DFA (`ATNSimulatorError` returns before the lookup, and a precedence DFA's empty `s0` isn't stored), so the difference is unreachable. Options: (a) follow Java: `configs` is a non-optional `ATNConfig[]` starting as `[]`, and the `!= nil` term is dropped; (b) keep Go: `ATNConfig[]?`, with a narrowed local copy in every method that reads it (E22). Recommendation: (a), as for `IntervalSet.intervals` (D21). [status: decided 2026-12-03: follow Java]
+- **K67** Read-only messages (`atn_config_set.go:83-85, 154-156, 237-239, 251-253`): Go panics with `set is read-only` (`Add`, `OptimizeConfigs`, `Clear`) and `not implemented for read-only sets` (`Contains`); Java throws `IllegalStateException("This set is readonly")` and, from `contains`/`containsFast`, `UnsupportedOperationException("This method is not implemented for readonly sets.")`. No runtime code changes a read-only set or calls `Contains` on one, so no test prints them. Options: (a) follow Java's messages, keeping Go's tests; (b) keep Go's. Recommendation: (a), as for K34. [status: decided 2026-12-03: follow Java]
+
+Found while porting `atn_simulator.go` and `dfa_state.go` (files 27 and 29, ported together because `ATNSimulatorError` is a module variable built with `NewDFAState`), 2026-12-03, all verified.
+
+- **K68** Locking the shared context cache (`atn_simulator.go:21-29`): Go's `getCachedContext` reads and fills `sharedContextCache` with no lock. Java's `getCachedContext` holds `synchronized (sharedContextCache)` around the lookup (`ATNSimulator.java`). Observable only when several parsers or lexers that share one cache run at once; the test driver runs one recognizer on one strand. Options: (a) follow Java: a `lock { }` statement around the call to `getCachedBasePredictionContext` (section 3.6); (b) keep Go. Recommendation: (a): it costs one statement and keeps Java's thread safety. [status: decided 2026-12-03: follow Java]
+- **K69** `DFAState.GetAltSet` (`dfa_state.go:93-107`): Go returns every configuration's alt in order, duplicates included (or nil when there are none); Java's `getAltSet` returns a `Set<Integer>` of the distinct alts (or null). Neither runtime calls it, so the difference is reachable only through direct use. Options: (a) follow Java: distinct alts (in an order Java doesn't define); (b) keep Go. Recommendation: (b), and close it as no observable difference. [status: closed 2026-12-03: no observable difference; Go kept]
+- **K70** Text of a DFA state with predicates (`dfa_state.go:136-145`): Go prints the predicate list with `fmt.Sprint`, `[(p, 1) (q, 2)]`; Java's `toString` uses `Arrays.toString`, `[(p, 1), (q, 2)]`. `DFAState.toString` appears only in debug and trace output; the DFA dump that tests print goes through `DFASerializer`, which has the same difference (`dfa_serializer.go:97-98`, file 31; DumpDFA output for a parser DFA state with predicates). Options: (a) follow Java (join with `", "` inside brackets); (b) keep Go. Recommendation: (a), the same format `DFASerializer` will need. [status: decided 2026-12-03: follow Java]
+- **K71** Default configuration sets (`dfa_state.go:83-86`, `atn_simulator.go:7`): Go's `NewDFAState` replaces nil configs with `NewATNConfigSet(false)`, and `ATNSimulatorError` uses `NewATNConfigSet(false)`; Java's `DFAState()`/`DFAState(int)` and `ATNSimulator.ERROR` use `new ATNConfigSet()`, whose `fullCtx` is true. Every runtime caller of `NewDFAState` passes a set, and nothing adds to, compares or prints the error state's set in a way that shows `fullCtx`, so the difference is unobservable. Options: (a) follow Java (`fullCtx` true); (b) keep Go. Recommendation: (b), and close it as no observable difference. (`dfa.go:40, 103` has the same `false` for a precedence DFA's start state; checked when file 30 is ported.) [status: closed 2026-12-03: no observable difference; Go kept]
+
+Found while porting `ll1_analyzer.go` (file 28), 2026-12-03, verified.
+
+- **K72** Entering a rule during lookahead (`ll1_analyzer.go:182-184, 207-218`): for a rule transition, `look1` builds `newContext := SingletonBasePredictionContextCreate(ctx, followState)` and passes it to `look3`, which pushes the follow state again (`SingletonBasePredictionContextCreate(ctx, t1.followState...)` on the context it was given) before descending. Java's `_LOOK` pushes it once (`LL1Analyzer.java`). In Go, when the called rule ends the analysis returns to the follow state, and when the calling rule then ends it returns to the follow state a second time, with the calling rule and the called rule both off `calledRuleStack`, before going on to the real caller. The second visit repeats work and can follow rule transitions that the first visit skipped because their rule was on the stack. I could not construct a grammar where the resulting set differs (the extra tokens come from rules whose start the analysis had already explored), and Go passes the parser tests that print expected tokens, but I can't rule it out. `Look` is reached through `ATN.NextTokens`, which gives the error strategy's `expecting {...}` sets (`ParserErrors/*` and every test with a syntax error) and its recovery sets. Options: (a) follow Java: `look3` uses the context it is given; (b) keep Go. Recommendation: (a): it is Java's algorithm, and it removes the repeated visits. [status: decided 2026-12-03: follow Java]
+
+Found while porting `dfa.go` (file 30), 2026-12-03, all verified. K71's closure also covers `dfa.go:40, 103`: a precedence DFA's start state is never stored in `states`, compared or printed, so its set's `fullCtx` is unobservable. Go's precedence start state starts with nil `edges` where Java's has an empty array; Go's code treats nil and empty alike (`len`, `append`), so that is not a difference.
+
+- **K73** Changing whether a DFA is a precedence DFA (`dfa.go:96-117`): Go's `setPrecedenceDfa` clears the states, builds a new start state (or sets it to nil) and updates the flag. Java's (deprecated) `setPrecedenceDfa` throws `UnsupportedOperationException("The precedenceDfa field cannot change after a DFA is constructed.")` when the value differs and does nothing otherwise; the flag is fixed by the constructor. Neither runtime calls it, so the difference is reachable only through direct use. Options: (a) follow Java (panic with Java's message when the value differs); (b) keep Go's setter. Recommendation: (b), and close it as no observable difference. [status: closed 2026-12-03: no observable difference; Go kept]
+- **K74** Precedence start-state messages (`dfa.go:57-59, 74-76`): Go panics with `only precedence DFAs may contain a precedence start state`; Java throws `IllegalStateException("Only precedence DFAs may contain a precedence start state.")`. The only caller, the parser simulator, tests `getPrecedenceDfa()` first (`parser_atn_simulator.go:126-130, 151-162`), so no test reaches them. Options: (a) follow Java's message; (b) keep Go's. Recommendation: (a), as for K34 and K67. [status: decided 2026-12-03: follow Java]
+- **K75** Locking the precedence start state (`dfa.go:82-91`): Java's `setPrecedenceStartState` holds `synchronized (s0)` while it grows and writes `s0.edges`; Go's comment keeps Java's "synchronization on s0 here is ok", but Go takes no lock. Observable only when several parsers share a DFA and run at once. Options: (a) follow Java: a `lock { }` statement around the growth and the write (section 3.6); (b) keep Go. Recommendation: (a), as for K68. [status: decided 2026-12-03: follow Java]
+
+Found while porting `dfa_serializer.go` (file 31), 2026-12-03, both verified. K25 already decides `getEdgeLabel`'s empty literal names (follow Java's `Vocabulary.getDisplayName`).
+
+- **K76** Text of an accepting state with predicates in a DFA dump (`dfa_serializer.go:97-98`): Go prints the list with `fmt.Sprint`, `=>[(p, 1) (q, 2)]`; Java's `getStateString` uses `Arrays.toString`, `=>[(p, 1), (q, 2)]`. This reaches test output through `<DumpDFA()>` (parser) and `showDFA` (lexer) when a DFA state is resolved by predicates; none of the 11 DumpDFA or 6 `showDFA` descriptors' expected outputs has such a state. Options: (a) follow Java, as K70 did for `DFAState.toString`; (b) keep Go. Recommendation: (a). [status: decided 2026-12-03: follow Java]
+- **K77** An empty dump (`dfa_serializer.go:38-40, 64-68, 128-130, 153-157`): Go's `String` returns `""` when the DFA has no start state or no edge to print; Java's `toString` returns `null`, and `Parser.dumpDFA` and the Java test driver print it as `null` (`DFA.toString` itself returns `""` for a missing start state, so only "states but no printable edges" gives `null`, e.g. a decision whose only edges lead to the error state). No descriptor's expected output contains `null`, and the other targets' drivers print nothing for an empty dump. Options: (a) follow Java: `toString` returns `string?` with `()` for Java's null, `DFA.toString`/`toLexerString` pass it on, and the parser's `dumpDFA` (file 43) and the test driver print `null` for it; (b) keep Go's `""`. Recommendation: (b), and close it as no observable difference: it would change the API type through three files for a text no test expects. [status: closed 2026-12-03: no observable difference; Go kept]
