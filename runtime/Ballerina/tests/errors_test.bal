@@ -117,7 +117,7 @@ function baseRecognitionExceptionMatchesJava() {
 @test:Config {}
 function lexerNoViableAltExceptionMatchesJava() {
     InputStream chars = newInputStream("a\tb\u{1F600}");
-    TestRecognizer lexer = new;
+    BaseLexer lexer = newBaseLexer(chars);
     lexer.setState(4);
     ATNConfigSet configs = newATNConfigSet(true);
     // K25: Java's format, with the symbol escaped

@@ -44,11 +44,10 @@ class RecordingListener {
 }
 
 // TestRecognizer and TestParser implement Recognizer by delegating to a BaseRecognizer,
-// and the stubs of Lexer and Parser in stubs.bal (TestRecognizer is also a Lexer); update
-// them when lexer.go and parser.go (files 35 and 43) replace those stubs.
-// tests/errors_test.bal uses them too.
+// and TestParser the stub of Parser in stubs.bal; update it when parser.go (file 43)
+// replaces that stub. tests/errors_test.bal uses them too.
 class TestRecognizer {
-    *Lexer;
+    *Recognizer;
 
     BaseRecognizer base = new;
     ATN? atn = ();
