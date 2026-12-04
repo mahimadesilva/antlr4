@@ -20,6 +20,8 @@ function prcInterval(Interval i) returns int[] => [i.'start, i.stop];
 class DerivedContext {
     *ParserRuleContext;
     BaseParserRuleContext base = new;
+    // An alternative number that overrides the embedded context's, when not 0 (K24, D208).
+    int altOverride = 0;
 
     function init() {
         initBaseParserRuleContext(self.base, (), -1);
@@ -41,7 +43,7 @@ class DerivedContext {
     public function setInvokingState(int t) => self.base.setInvokingState(t);
     public function getRuleIndex() returns int => self.base.getRuleIndex();
     public function isEmpty() returns boolean => self.base.isEmpty();
-    public function getAltNumber() returns int => self.base.getAltNumber();
+    public function getAltNumber() returns int => self.altOverride != 0 ? self.altOverride : self.base.getAltNumber();
     public function setAltNumber(int altNumber) => self.base.setAltNumber(altNumber);
     public function toString(string[]? ruleNames, RuleContext? stop) returns string => self.base.toString(ruleNames, stop);
     public function getRuleContext() returns RuleContext => self.base.getRuleContext();

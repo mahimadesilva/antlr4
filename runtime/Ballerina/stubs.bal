@@ -64,7 +64,3 @@ public function newTraceListener(BaseParser parser) returns TraceListener {
     panic error("not ported: trace_listener.go.NewTraceListener");
 }
 
-// STUB(trees.go)
-public function treesStringTree(Tree tree, string[]? ruleNames, Recognizer? recog) returns string {
-    panic error("not ported: trees.go.TreesStringTree");
-}
