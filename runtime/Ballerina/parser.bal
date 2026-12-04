@@ -83,7 +83,7 @@ public class BaseParser {
     public function sempred(RuleContext? _localctx, int ruleIndex, int actionIndex) returns boolean => self.base.sempred(_localctx, ruleIndex, actionIndex);
 
     // reset the parser's state//
-    function reset() {
+    public function reset() {
         TokenStream? input = self.input;
         if input !is () {
             input.seek(0);

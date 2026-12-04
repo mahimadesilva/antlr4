@@ -19,9 +19,9 @@ function inParallel(function () f1, function () f2) returns error? {
 
 // Two lexer simulators that share one DFA add distinct states to it. The DFA's locked method
 // excludes the two adds, as Java's synchronized (dfa.states) does, so no state is lost and
-// the state numbers are 0 to n-1. Without any lock about 5900 of 6000 states were lost or
-// numbered twice; before the lock decision the statement in the simulator's method already
-// excluded them, because it reached module variables through DFA.get and put (E57).
+// the state numbers are 0 to n-1. Without any lock about 5900 of 6000 states (at 3000 per
+// strand) were lost or numbered twice; before the lock decision the statement in the simulator's
+// method already excluded them, because it reached module variables through DFA.get and put (E57).
 const int lockTestStatesPerStrand = 30000;
 
 function lockTestState(int n) returns BasicState {
@@ -222,6 +222,10 @@ function lockedMethodsOnOneStrand() {
     test:assertTrue(s.getEdgeLocked(1) === t);
 
     DFA dfa = newDFA((), 0);
+    test:assertTrue(dfa.getS0Locked() is ());
+    dfa.setS0Locked(s);
+    test:assertTrue(dfa.getS0Locked() === s);
+    dfa.setS0Locked(());
     test:assertTrue(dfa.getS0Locked() is ());
     ATNConfigSet configs = newOrderedATNConfigSet();
     _ = configs.add(newLexerATNConfig6(lockTestState(4), 1, BasePredictionContextEMPTY), ());

@@ -754,6 +754,7 @@ public class BailErrorStrategy {
     function consumeUntil(Parser recognizer, IntervalSet set) => self.base.consumeUntil(recognizer, set);
 }
 
+//goland:noinspection GoUnusedExportedFunction
 public function newBailErrorStrategy() returns BailErrorStrategy {
 
     BailErrorStrategy b = new;

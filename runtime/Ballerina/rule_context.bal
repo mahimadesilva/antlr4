@@ -24,6 +24,18 @@
 // @see ParserRuleContext
 public type RuleContext object {
     *RuleNode;
+    // Redeclared for cached-BIR callers (E52, PORTING.md section 3.2, D225).
+    // getRuleContext and toStringTree are omitted: redeclaring either breaks subtyping
+    // (E56); reach them via RuleNode or ParseTree.
+    public function accept(ParseTreeVisitor Visitor) returns any;
+    public function getText() returns string;
+    public function getSourceInterval() returns Interval;
+    public function getParent() returns Tree?;
+    public function setParent(Tree? parent);
+    public function getPayload() returns any;
+    public function getChild(int i) returns Tree?;
+    public function getChildCount() returns int;
+    public function getChildren() returns Tree[];
 
     public function getInvokingState() returns int;
     public function setInvokingState(int t);

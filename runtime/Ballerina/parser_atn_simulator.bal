@@ -124,7 +124,8 @@ public class ParserATNSimulator {
                 dfa.setPrecedenceStartState((<Parser>self.parser).getPrecedence(), s0);
             } else {
                 s0 = self.addDFAState(dfa, newDFAState(-1, s0Closure));
-                dfa.setS0(s0);
+                // Publish s0 under the DFA's own lock, pairing with getS0Locked (R-2b-3, D218).
+                dfa.setS0Locked(s0);
             }
         }
 
@@ -419,12 +420,15 @@ public class ParserATNSimulator {
                 // ATN states in SLL implies LL will also get nowhere.
                 // If conflict in states that dip out, choose min since we
                 // will get error no matter what.
+                // K128: construct NoViableAltException before rewinding input, as Java does
+                // (ParserATNSimulator.java:653-659); Go sought back to startIndex first.
+                NoViableAltException e = self.noViableAlt(input, outerContext, previous, startIndex);
                 input.seek(startIndex);
                 int alt = self.getSynValidOrSemInvalidAltThatFinishedDecisionEntryRule(previous, outerContext);
                 if alt != ATNInvalidAltNumber {
                     return [alt, ()];
                 }
-                return [alt, self.noViableAlt(input, outerContext, previous, startIndex)];
+                return [alt, e];
             }
             BitSet[] altSubSets = predictionModegetConflictingAltSubsets(r);
             if runtimeConfig.parserATNSimulatorDebug {
@@ -1035,6 +1039,9 @@ public class ParserATNSimulator {
                         // gotten that context AFTER having falling off a rule.
                         // Make sure we track that we are now out of context.
                         c.setReachesIntoOuterContext(currConfig.getReachesIntoOuterContext());
+                        // K129: propagate precedenceFilterSuppressed too (Java packs it into
+                        // reachesIntoOuterContext, ParserATNSimulator.java:1477-1480).
+                        c.setPrecedenceFilterSuppressed(currConfig.getPrecedenceFilterSuppressed());
 
                         stack.push(c);
                     }
@@ -1088,6 +1095,9 @@ public class ParserATNSimulator {
                     // gotten that context AFTER having falling off a rule.
                     // Make sure we track that we are now out of context.
                     c.setReachesIntoOuterContext(config.getReachesIntoOuterContext());
+                    // K129: propagate precedenceFilterSuppressed too (Java packs it into
+                    // reachesIntoOuterContext, ParserATNSimulator.java:1477-1480).
+                    c.setPrecedenceFilterSuppressed(config.getPrecedenceFilterSuppressed());
                     // K125: Go: p.closureCheckingStopState(c, ..., depth-1, ...)
                     self.closureCheckingStopStateRecursive(c, configs, closureBusy, collectPredicates, fullCtx, depth - 1, treatEOFAsEpsilon);
                 }

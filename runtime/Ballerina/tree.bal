@@ -19,11 +19,26 @@ public type Tree object {
 
 public type SyntaxTree object {
     *Tree;
+    // Redeclared for cached-BIR callers (E52, PORTING.md section 3.2, D225).
+    public function getParent() returns Tree?;
+    public function setParent(Tree? parent);
+    public function getPayload() returns any;
+    public function getChild(int i) returns Tree?;
+    public function getChildCount() returns int;
+    public function getChildren() returns Tree[];
     public function getSourceInterval() returns Interval;
 };
 
 public type ParseTree object {
     *SyntaxTree;
+    // Redeclared for cached-BIR callers (E52, PORTING.md section 3.2, D225).
+    public function getSourceInterval() returns Interval;
+    public function getParent() returns Tree?;
+    public function setParent(Tree? parent);
+    public function getPayload() returns any;
+    public function getChild(int i) returns Tree?;
+    public function getChildCount() returns int;
+    public function getChildren() returns Tree[];
     public function accept(ParseTreeVisitor Visitor) returns any;
     public function getText() returns string;
     public function toStringTree(string[]? ruleNames, Recognizer? recog) returns string;
@@ -31,18 +46,53 @@ public type ParseTree object {
 
 public type RuleNode object {
     *ParseTree;
+    // Redeclared for cached-BIR callers (E52, PORTING.md section 3.2, D225).
+    // toStringTree is omitted: redeclaring it breaks subtyping (E56); reach it via ParseTree.
+    public function accept(ParseTreeVisitor Visitor) returns any;
+    public function getText() returns string;
+    public function getSourceInterval() returns Interval;
+    public function getParent() returns Tree?;
+    public function setParent(Tree? parent);
+    public function getPayload() returns any;
+    public function getChild(int i) returns Tree?;
+    public function getChildCount() returns int;
+    public function getChildren() returns Tree[];
     public function getRuleContext() returns RuleContext;
 };
 
 public type TerminalNode distinct object {
     *ParseTree;
+    // Redeclared for cached-BIR callers (E52, PORTING.md section 3.2, D225).
+    // toStringTree is omitted (E56); reach it via ParseTree.
+    public function accept(ParseTreeVisitor Visitor) returns any;
+    public function getText() returns string;
+    public function getSourceInterval() returns Interval;
+    public function getParent() returns Tree?;
+    public function setParent(Tree? parent);
+    public function getPayload() returns any;
+    public function getChild(int i) returns Tree?;
+    public function getChildCount() returns int;
+    public function getChildren() returns Tree[];
     public function getSymbol() returns Token?;
 };
 
 public type ErrorNode distinct object {
     *TerminalNode;
+    // Redeclared for cached-BIR callers (E52, PORTING.md section 3.2, D225).
+    // toStringTree is omitted (E56); reach it via ParseTree.
+    public function getSymbol() returns Token?;
+    public function accept(ParseTreeVisitor Visitor) returns any;
+    public function getText() returns string;
+    public function getSourceInterval() returns Interval;
+    public function getParent() returns Tree?;
+    public function setParent(Tree? parent);
+    public function getPayload() returns any;
+    public function getChild(int i) returns Tree?;
+    public function getChildCount() returns int;
+    public function getChildren() returns Tree[];
 
-    function errorNode();
+    // Public per Q2 constraint 4 so classes in other modules can include *antlr:ErrorNode (D226).
+    public function errorNode();
 };
 
 public type ParseTreeVisitor object {
@@ -294,7 +344,7 @@ public class ErrorNodeImpl {
     public function toString() returns string => self.base.toString();
     public function toStringTree(string[]? ruleNames, Recognizer? recog) returns string => self.base.toStringTree(ruleNames, recog);
 
-    function errorNode() {
+    public function errorNode() {
     }
 
     public function accept(ParseTreeVisitor v) returns any {

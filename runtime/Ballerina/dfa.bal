@@ -138,11 +138,20 @@ public class DFA {
     // functions it calls (E55, E57).
 
     // getS0Locked reads s0 under the lock, as Go's LexerATNSimulator.Match does under
-    // atn.stateMu.RLock (lexer_atn_simulator.go:101-103); Java takes no lock there. It reaches
-    // no module variable, so it locks the DFA.
+    // atn.stateMu.RLock (lexer_atn_simulator.go:101-103); Java takes no lock there because
+    // Java's DFA.s0 is volatile. Both getS0Locked and setS0Locked reach no module variable,
+    // so both acquire this DFA's own lock and establish a happens-before edge for publishing s0
+    // (R-2b-3, D188).
     function getS0Locked() returns DFAState? {
         lock {
             return self.getS0();
+        }
+    }
+
+    // setS0Locked writes s0 under this DFA's own lock, pairing with getS0Locked (R-2b-3, D188).
+    function setS0Locked(DFAState? s) {
+        lock {
+            self.setS0(s);
         }
     }
 
@@ -151,6 +160,8 @@ public class DFA {
     // proposed's configs are configs. get and put reach module variables (dfaStateEqInst and
     // what the configurations' hashing and equality read), so the statement locks those
     // variables: it excludes every DFA's addLexerDFAState, not only this DFA's (E57).
+    // s0 is published afterward through setS0Locked so getS0Locked sees a happens-before edge
+    // without nesting the two locks (R-2b-3).
     function addLexerDFAState(DFAState proposed0, ATNConfigSet configs, boolean suppressEdge) returns DFAState {
         DFAState proposed = proposed0;
         lock {
@@ -170,11 +181,11 @@ public class DFA {
                 proposed.configs = configs;
                 _ = self.put(proposed);
             }
-            if !suppressEdge {
-                self.setS0(proposed);
-            }
-            return proposed;
         }
+        if !suppressEdge {
+            self.setS0Locked(proposed);
+        }
+        return proposed;
     }
 
     // addParserDFAState is the region of ParserATNSimulator.addDFAState that Go's callers guard
