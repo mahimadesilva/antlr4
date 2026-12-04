@@ -93,8 +93,15 @@ function e40FamiliesKeepTheirObjectTypes() {
     IntStream i27 = cts;
     ObjEqComparator oeq = new;
     Comparator i28 = oeq;
+    // File 41 (review R-38to40, judgment call d; InsertAfterOp added).
+    BaseRewriteOperation bro = new;
+    RewriteOperation i29 = bro;
+    RewriteOperation i30 = newInsertBeforeOp(0, "", cts);
+    RewriteOperation i31 = newInsertAfterOp(0, "", cts);
+    RewriteOperation i32 = newReplaceOp(0, 0, "", cts);
 
-    any[] values = [i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23, i24, i25, i26, i27, i28];
+    any[] values = [i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23, i24, i25, i26, i27, i28,
+        i29, i30, i31, i32];
     test:assertTrue(values[0] is IATNSimulator);
     test:assertTrue(values[1] is BlockStartState && values[2] is DecisionState && values[3] is DecisionState);
     test:assertTrue(values[4] is ATNState && values[5] is ATNState && values[6] is ATNState);
@@ -105,4 +112,8 @@ function e40FamiliesKeepTheirObjectTypes() {
     test:assertTrue(values[20] is TokenFactory && values[21] is Transition && values[22] is SemanticContext);
     test:assertTrue(values[23] is ILexerATNSimulator && values[24] is IATNSimulator);
     test:assertTrue(values[25] is TokenStream && values[26] is IntStream && values[27] is Comparator);
+    test:assertTrue(values[28] is RewriteOperation && values[29] is RewriteOperation && values[30] is RewriteOperation && values[31] is RewriteOperation);
+    // the three type-tested operations are distinct (D193)
+    test:assertTrue(values[29] is InsertBeforeOp && values[29] !is InsertAfterOp && values[30] is InsertAfterOp && values[30] !is InsertBeforeOp);
+    test:assertTrue(values[31] is ReplaceOp && values[29] !is ReplaceOp);
 }
