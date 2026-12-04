@@ -1904,3 +1904,48 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Change: With D204's parsers and `setTrace`, checks the lines printed on entering and leaving rules and on consuming tokens, that an error node prints nothing, and that `setTrace(())` removes the listener, against Java's `setTrace(true)` and `setTrace(false)`. The lines are captured through a `test:Mock` of `io:println` that passes calls through to the real function outside this test (as D133 does for `io:fprintln`). The E40 probe gains the listener as a `ParseTreeListener` (review R-38to40, judgment call d).
 - Reason: D210
 - Behaviour impact: none (tests)
+
+### D212: DefaultErrorStrategy follows Java on K16, K8, K53 and K25
+- Go: `runtime/Go/antlr/v4/error_strategy.go:26-30, 198-201` (K16, `Sync`), `:365` (K16, `RecoverInline`), `:465-470` (K8, `GetMissingSymbol`), `:615-627` (K53, `GetErrorRecoverySet`), `:105-108` (K25, `ReportError`)
+- Java: `runtime/Java/src/org/antlr/v4/runtime/DefaultErrorStrategy.java` `sync`, `recoverInline`, `getMissingSymbol`, `getErrorRecoverySet`, `reportError`
+- Ballerina: `runtime/Ballerina/error_strategy.bal` `DefaultErrorStrategy`
+- Kind: java-over-go
+- Change: K16: two new fields, `nextTokensContext` and `nextTokensState`. `sync` tests LA(1) first and, when the next tokens contain it, forgets them (state `ATNStateInvalidStateNumber`); when they contain epsilon, it saves the current context and state unless a context is already saved, and returns. Go returned on either test. `recoverInline`'s exception is `newInputMisMatchExceptionWithState(recognizer, nextTokensState, nextTokensContext)` (D138) when a context is saved, so it expects what follows that context. K8: the missing token's text is `<missing ` plus Java's `getVocabulary().getDisplayName(t)`, which `IntervalSet.elementName` gives (the literal name, then the symbolic name, then the number; K19); Go looked at the literal names only. K53: `GetErrorRecoverySet` walks up with `<ParserRuleContext?>`, so a context without a parent ends the walk as Java's `ctx.parent` does; Go's assertion panicked. K25: another kind of exception is announced on stderr, not stdout, with the class name that `(typeof e).toString()` gives without its `typedesc ` prefix (Q20), e.g. `antlr4:BaseRecognitionException`; Java prints its Java class name (`org.antlr.v4.runtime.RecognitionException`) and Go printed `reflect.TypeOf(e).Name()`. Go's statements are kept in comments.
+- Reason: K16, K8, K25 (decided 2026-11-30), K53 (decided 2026-12-03), Q20
+- Behaviour impact: K16 changes the expected tokens of a `mismatched input` message after a sync that reached epsilon, which parser descriptors with nullable subrules print (phase 4b); K8 changes `<missing X>` for tokens with only a symbolic name (`ParserErrors`); K53 and K25 reach no descriptor. Checked in D216 (K16, K8, K53 with file 48's tests; K25 now).
+
+### D213: error_strategy.go's interface visibility, optional fields, casts and the embedded strategy
+- Go: `runtime/Go/antlr/v4/error_strategy.go` `ErrorStrategy`, `DefaultErrorStrategy`, `BailErrorStrategy` and their methods
+- Java: n/a
+- Ballerina: `runtime/Ballerina/error_strategy.bal`
+- Kind: language
+- Change: `ErrorStrategy.reset` is public, as Java's is, where Go's is unexported: a class in another module can't include an object type with a non-public method (Q2 constraint 4), and the strategies are meant to be replaced by users (as `setTokenFactory` and the simulator's `reset`, D168, D169). The unexported helpers (`beginErrorCondition`, `endErrorCondition`, `escapeWSAndQuote`, `consumeUntil`) stay non-public. The `*IntervalSet` field is optional. `GetInterpreter().atn` is `(<IATNSimulator>recognizer.getInterpreter()).ATN()` cast with `<ATN>` (D139), and the optional results of `getInputStream`, `getTokenStream`, `getCurrentToken`, `getParserRuleContext`, `getRuleNames`, `getExpectedTokens`, `getTarget`, `followState` and the ATN's states are cast, which panic where Go would dereference nil. The type switch in `ReportError` is an `if` chain with Go's `default:` last (section 3.5); the switch in `Sync` is a `match`, and its `default:` an empty `_` arm. The exception classes' shadowed fields that Go reads (`e.offendingToken`) are the base exception's, through `getOffendingToken()`, since D137 left them out; `e.message` is `e.base.message`. Go's `expecting.addSet(...)` with an unused result is `_ = ...`, and `recognizer.Consume()` is `_ = recognizer.consume()`. `escapeWSAndQuote` reassigns its parameter (`s0`, section 2) and uses `goutil.bal`'s `replaceAll`. The embedded `*DefaultErrorStrategy` of `BailErrorStrategy` is a field `base`, replaced in `newBailErrorStrategy`, with a one-line delegation for every promoted method, unexported ones included. Blank parameters are `_p1`. The constructors come after their classes.
+- Reason: section 3.2 (Pattern 1), section 3.5, section 2, Q2 constraint 4, D137, D139
+- Behaviour impact: none
+
+### D214: ParseCancellationException's cause and the ParseCancellationError sentinel (K3)
+- Go: `runtime/Go/antlr/v4/error_strategy.go:689` `BailErrorStrategy.Recover` (`// TODO: we don't emit e properly`); `errors.go:237-259` `ParseCancellationException`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/BailErrorStrategy.java` `recover`, `recoverInline`; `misc/ParseCancellationException.java` `ParseCancellationException(Throwable cause)`
+- Ballerina: `runtime/Ballerina/errors.bal` `ParseCancellationException.cause`, `getCause`, `newParseCancellationExceptionWithCause`, `ParseCancellationError`; `runtime/Ballerina/error_strategy.bal` `BailErrorStrategy.recover`
+- Kind: added
+- Change: `ParseCancellationException` gains a field `cause` and Java's `getCause()`, and a constructor `newParseCancellationExceptionWithCause(cause)`, Java's `ParseCancellationException(Throwable)`. `BailErrorStrategy.recover` sets the parser's error to an exception whose cause is the exception it gave up on, as Java throws `new ParseCancellationException(e)`; Go's had no cause. `recoverInline` gives `recover` the `InputMisMatchException`, so its cause is that exception, as in Java. The public `distinct` error type `ParseCancellationError` is the second sentinel of Q3a: generated rule functions return it to unwind past every rule, as Java's exception unwinds past their `catch (RecognitionException)`. An error can't hold the exception object (E3a), so the parser holds it (`getError()`) with its cause. How the rule functions produce and re-raise the sentinel (Go.stg's `errorExit`, `errorCheck`) is phase 3b's.
+- Reason: K3 (decided 2026-11-30), Q3a, D140 (which left this for file 47)
+- Behaviour impact: a bailing parse unwinds with its cause, as in Java, once phase 3b's templates use the sentinel; Go's bail path panicked (K3). Checked in D216.
+
+### D215: the test parsers use newBaseParser; ParserTestStrategy delegates to a DefaultErrorStrategy
+- Go: n/a
+- Java: n/a
+- Ballerina: `runtime/Ballerina/tests/parser_test.bal` `parserFor`, `ParserTestStrategy`; `tests/e40_probe_test.bal`
+- Kind: added
+- Change: With `newDefaultErrorStrategy` ported, `parserFor` and the E40 probe build parsers with `newBaseParser(())`, as row 43's note planned (D204), and set the double with `setErrorHandler`. The double implements the whole `ErrorStrategy`, delegating `recover`, `sync` and `reportError` to a `DefaultErrorStrategy`. The E40 probe gains `DefaultErrorStrategy` and `BailErrorStrategy` as `ErrorStrategy`s (review R-38to40, judgment call d). `ErrorStrategy` includes no other type, so E52/E56 redeclaration doesn't apply to it.
+- Reason: D204, D213
+- Behaviour impact: none (tests)
+
+### D216: tests/error_strategy_test.bal
+- Go: n/a
+- Java: `DefaultErrorStrategy.java`, `BailErrorStrategy.java` (expected values from `experiments/ref/ErrorStrategyCheck.java`, local only; state numbers from `experiments/ref/AtnDump.java`)
+- Ballerina: `runtime/Ballerina/tests/error_strategy_test.bal`
+- Kind: added
+- Change: On `experiments/ref/atn/DParser.g4`'s ATN, with tokens from the lexer double whose types and texts are mapped from their characters, and the grammar's literal and symbolic names, checks against Java: `reportError` for a no-viable-alternative (with an EOF start token), a mismatched input and another exception (K25, Q20, through D133's `io:fprintln` mock), with the recovery mode suppressing a second report; `recoverInline` by single-token deletion; `getMissingSymbol` at EOF with the lookback token, and for a set; the bail strategy's `recover` and `recoverInline` (K3's cause, and the exception on every context), its empty `sync` and its reports; and `getTokenErrorDisplay` (K124). The paths that read the ATN through the simulator's `ATN()` (`sync` at a block start, at a loop back and in recovery mode, K16's saved context and its clearing, single-token insertion with a literal name and K8's symbolic one, `recover` with its one-token failsafe, the recovery set with K53, a failed predicate) were checked against Java with the stub's `ATN()` returning the ATN for one run, not committed; those tests are added with file 48, whose stub panics there (section 5, step 6).
+- Reason: D212 to D214
+- Behaviour impact: none (tests)
