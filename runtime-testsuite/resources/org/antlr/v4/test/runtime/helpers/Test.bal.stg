@@ -1,0 +1,25 @@
+import ballerina/io;
+import antlr/antlr4 as antlr;
+
+<if(parserName)>
+// The Ballerina test driver can't run parser tests yet: phase 4b ports the parser branch.
+final int notPortedParserTest = BALLERINA_TEST_DRIVER_PARSER_NOT_PORTED;
+<else>
+public function main(string... args) {
+	antlr:FileStream|error input = antlr:newFileStream(args[0]);
+	if input is error {
+		io:println("Failed to find file: " + input.message());
+		return;
+	}
+	<lexerName> lexer = new<lexerName>(input);
+	antlr:CommonTokenStream tokenStream = antlr:newCommonTokenStream(lexer, 0);
+	tokenStream.fill();
+	foreach antlr:Token t in tokenStream.getAllTokens() {
+		io:println(t.toString());
+	}
+<if(showDFA)>
+	antlr:IATNSimulator sim = \<antlr:ILexerATNSimulator>lexer.base.getInterpreter();
+	io:print(sim.decisionToDFA()[antlr:LexerDefaultMode].toLexerString());
+<endif>
+}
+<endif>

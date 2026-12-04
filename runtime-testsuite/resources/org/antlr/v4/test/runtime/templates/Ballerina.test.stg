@@ -1,0 +1,226 @@
+// Ballerina runtime-testsuite action templates, ported from Go.test.stg (phase 4a: lexer actions).
+// Parser-only templates render BALLERINA_TEST_TEMPLATE_NOT_PORTED_<name> until phase 4b.
+
+writeln(s) ::= <<io:println(<s>);>>
+write(s) ::= <<io:print(<s>);>>
+writeList(s) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_writeList"
+
+False() ::= "false"
+
+True() ::= "true"
+
+Not(v) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_Not"
+
+Assert(s) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_Assert"
+
+Cast(t,v) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_Cast"
+
+Append(a,b) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_Append"
+
+AppendStr(a,b) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_AppendStr"
+
+Concat(a,b) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_Concat"
+
+AssertIsList(v) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_AssertIsList"
+
+AssignLocal(s, v) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_AssignLocal"
+
+InitIntMember(n, v) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_InitIntMember"
+
+InitBooleanMember(n, v) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_InitBooleanMember"
+
+InitIntVar(n,v) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_InitIntVar"
+
+IntArg(n) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_IntArg"
+
+VarRef(n) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_VarRef"
+
+GetMember(n) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_GetMember"
+
+SetMember(n, v) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_SetMember"
+
+AddMember(n, v) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_AddMember"
+
+MemberEquals(n, v) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_MemberEquals"
+
+ModMemberEquals(n, m, v) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_ModMemberEquals"
+
+ModMemberNotEquals(n, m, v) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_ModMemberNotEquals"
+
+DumpDFA() ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_DumpDFA"
+
+Pass() ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_Pass"
+
+StringList() ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_StringList"
+
+BuildParseTrees() ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_BuildParseTrees"
+
+BailErrorStrategy() ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_BailErrorStrategy"
+
+ToStringTree(s) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_ToStringTree"
+
+Column() ::= "self.getCharPositionInLine()"
+
+Text() ::= "self.base.getText()"
+
+ValEquals(a, b) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_ValEquals"
+
+TextEquals(a) ::= <%self.base.getText() == "<a>"%>
+
+PlusText(a) ::= <%"<a>" + self.base.getText()%>
+
+InputText() ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_InputText"
+
+LTEquals(i, v) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_LTEquals"
+
+LANotEquals(i, v) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_LANotEquals"
+
+TokenStartColumnEquals(i) ::= <%self.base.tokenStartColumn == <i>%>
+
+ImportListener(X) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_ImportListener"
+
+GetExpectedTokenNames() ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_GetExpectedTokenNames"
+
+ImportRuleInvocationStack() ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_ImportRuleInvocationStack"
+
+RuleInvocationStack() ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_RuleInvocationStack"
+
+LL_EXACT_AMBIG_DETECTION() ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_LL_EXACT_AMBIG_DETECTION"
+
+ParserToken(parser, token) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_ParserToken"
+
+Production(p) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_Production"
+
+Result(r) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_Result"
+
+ParserPropertyMember() ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_ParserPropertyMember"
+
+ParserPropertyCall(p, call) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_ParserPropertyCall"
+
+PositionAdjustingLexerDef() ::= <<
+function isIdentifierChar(string:Char c) returns boolean {
+	return re `[\p{L}\p{Nd}_]`.isFullMatch(c);
+}
+
+class PositionAdjustingLexerATNSimulator {
+	*antlr:ILexerATNSimulator;
+
+	antlr:LexerATNSimulator base;
+
+	function init(antlr:Lexer recog, antlr:ATN? atn, antlr:DFA[] decisionToDFA, antlr:PredictionContextCache? sharedContextCache) {
+		self.base = antlr:newLexerATNSimulator(recog, atn, decisionToDFA, sharedContextCache);
+	}
+
+	public function sharedContextCache() returns antlr:PredictionContextCache? => self.base.sharedContextCache();
+	public function ATN() returns antlr:ATN? => self.base.ATN();
+	public function decisionToDFA() returns antlr:DFA[] => self.base.decisionToDFA();
+	public function reset() => self.base.reset();
+	public function 'match(antlr:CharStream input, int mode) returns int|antlr:RecognitionException => self.base.'match(input, mode);
+	public function getCharPositionInLine() returns int => self.base.getCharPositionInLine();
+	public function getLine() returns int => self.base.getLine();
+	public function getText(antlr:CharStream input) returns string => self.base.getText(input);
+	public function consume(antlr:CharStream input) => self.base.consume(input);
+
+	public function resetAcceptPosition(antlr:CharStream input, int index, int line, int charPositionInLine) {
+		input.seek(index);
+		self.base.line = line;
+		self.base.charPositionInLine = charPositionInLine;
+		self.base.consume(input);
+	}
+}
+>>
+
+PositionAdjustingLexer() ::= <<
+public function nextToken() returns antlr:Token {
+	antlr:ILexerATNSimulator? interp = self.base.interpreter;
+	if !(interp is PositionAdjustingLexerATNSimulator) {
+		antlr:IATNSimulator baseInterp = \<antlr:ILexerATNSimulator>interp;
+		self.base.interpreter = new PositionAdjustingLexerATNSimulator(self, baseInterp.ATN(), baseInterp.decisionToDFA(), baseInterp.sharedContextCache());
+		self.base.virt = self;
+	}
+
+	return self.base.nextToken();
+}
+
+public function emit() returns antlr:Token {
+	match self.base.getType() {
+		PositionAdjustingLexerTOKENS => {
+			_ = self.handleAcceptPositionForKeyword("tokens");
+		}
+		PositionAdjustingLexerLABEL => {
+			_ = self.handleAcceptPositionForIdentifier();
+		}
+	}
+
+	return self.base.emit();
+}
+
+function handleAcceptPositionForIdentifier() returns boolean {
+	string tokenText = self.base.getText();
+	int identifierLength = 0;
+
+	while identifierLength \< tokenText.length() && isIdentifierChar(tokenText[identifierLength]) {
+		identifierLength += 1;
+	}
+
+	antlr:CharStream input = \<antlr:CharStream>self.getInputStream();
+	if input.index() \<= self.base.tokenStartCharIndex + identifierLength {
+		return false;
+	}
+
+	int offset = identifierLength - 1;
+	PositionAdjustingLexerATNSimulator sim = \<PositionAdjustingLexerATNSimulator>self.base.getInterpreter();
+	sim.resetAcceptPosition(input, self.base.tokenStartCharIndex + offset, self.base.tokenStartLine, self.base.tokenStartColumn + offset);
+
+	return true;
+}
+
+function handleAcceptPositionForKeyword(string keyword) returns boolean {
+	antlr:CharStream input = \<antlr:CharStream>self.getInputStream();
+	if input.index() \<= self.base.tokenStartCharIndex + keyword.length() {
+		return false;
+	}
+
+	int offset = keyword.length() - 1;
+	PositionAdjustingLexerATNSimulator sim = \<PositionAdjustingLexerATNSimulator>self.base.getInterpreter();
+	sim.resetAcceptPosition(input, self.base.tokenStartCharIndex + offset, self.base.tokenStartLine, self.base.tokenStartColumn + offset);
+
+	return true;
+}
+>>
+
+TreeNodeWithAltNumField(X) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_TreeNodeWithAltNumField"
+
+BasicListener(notused) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_BasicListener"
+
+WalkListener(s) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_WalkListener"
+
+TokenGetterListener(notused) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_TokenGetterListener"
+
+RuleGetterListener(notused) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_RuleGetterListener"
+
+LRListener(notused) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_LRListener"
+
+LRWithLabelsListener(notused) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_LRWithLabelsListener"
+
+DeclareContextListGettersFunction() ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_DeclareContextListGettersFunction"
+
+Declare_foo() ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_Declare_foo"
+
+Invoke_foo() ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_Invoke_foo"
+
+Declare_pred() ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_Declare_pred"
+
+Invoke_pred(v) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_Invoke_pred"
+
+ContextRuleFunction(ctx, rule) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_ContextRuleFunction"
+
+ContextListFunction(ctx, rule) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_ContextListFunction"
+
+StringType() ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_StringType"
+
+ContextMember(ctx, member) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_ContextMember"
+
+SubContextLocal(ctx, subctx, local) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_SubContextLocal"
+
+SubContextMember(ctx, subctx, member) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_SubContextMember"
