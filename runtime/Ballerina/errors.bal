@@ -288,6 +288,15 @@ public function newFailedPredicateException(Parser recognizer, string predicate,
 public distinct class ParseCancellationException {
     *RecognitionException;
 
+    // K3: Java's cause (ParseCancellationException(Throwable cause)), the exception that
+    // BailErrorStrategy gave up on; Go dropped it (D214).
+    RecognitionException? cause = ();
+
+    // getCause returns the exception that BailErrorStrategy gave up on, Java's getCause().
+    public function getCause() returns RecognitionException? {
+        return self.cause;
+    }
+
     public function getOffendingToken() returns Token? {
         //TODO implement me
         panic error("implement me");
@@ -311,3 +320,17 @@ public function newParseCancellationException() returns ParseCancellationExcepti
     //	Error.captureStackTrace(this, ParseCancellationException)
     return new;
 }
+
+// newParseCancellationExceptionWithCause is Java's ParseCancellationException(Throwable
+// cause), which BailErrorStrategy uses (K3, D214).
+public function newParseCancellationExceptionWithCause(RecognitionException cause) returns ParseCancellationException {
+    ParseCancellationException p = newParseCancellationException();
+    p.cause = cause;
+    return p;
+}
+
+// ParseCancellationError is the sentinel error that unwinds the rule functions of a
+// generated parser when BailErrorStrategy gives up, as Java's ParseCancellationException
+// unwinds past every rule's catch of RecognitionException (Q3a, K3). An error can't hold
+// the exception (E3a): the parser holds it, through getError(), with its cause (D214).
+public type ParseCancellationError distinct error;

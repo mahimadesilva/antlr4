@@ -99,18 +99,20 @@ function e40FamiliesKeepTheirObjectTypes() {
     RewriteOperation i30 = newInsertBeforeOp(0, "", cts);
     RewriteOperation i31 = newInsertAfterOp(0, "", cts);
     RewriteOperation i32 = newReplaceOp(0, 0, "", cts);
-    // File 43 (review R-38to40, judgment call d). newBaseParser needs file 47's error
-    // strategy, so the parser is built with new.
-    BaseParser bp = new;
+    // File 43 (review R-38to40, judgment call d).
+    BaseParser bp = newBaseParser(());
     Parser i33 = bp;
     Recognizer i34 = bp;
     // File 44 (review R-38to40, judgment call d).
     ErrorListener i35 = newDiagnosticErrorListener(true);
     // File 46 (review R-38to40, judgment call d).
     ParseTreeListener i36 = newTraceListener(bp);
+    // File 47 (review R-38to40, judgment call d).
+    ErrorStrategy i37 = newDefaultErrorStrategy();
+    ErrorStrategy i38 = newBailErrorStrategy();
 
     any[] values = [i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23, i24, i25, i26, i27, i28,
-        i29, i30, i31, i32, i33, i34, i35, i36];
+        i29, i30, i31, i32, i33, i34, i35, i36, i37, i38];
     test:assertTrue(values[0] is IATNSimulator);
     test:assertTrue(values[1] is BlockStartState && values[2] is DecisionState && values[3] is DecisionState);
     test:assertTrue(values[4] is ATNState && values[5] is ATNState && values[6] is ATNState);
@@ -128,4 +130,5 @@ function e40FamiliesKeepTheirObjectTypes() {
     test:assertTrue(values[32] is Parser && values[33] is Recognizer);
     test:assertTrue(values[34] is ErrorListener);
     test:assertTrue(values[35] is ParseTreeListener && values[35] is TraceListener);
+    test:assertTrue(values[36] is ErrorStrategy && values[37] is ErrorStrategy);
 }

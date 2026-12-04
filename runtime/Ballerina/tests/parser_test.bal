@@ -3,9 +3,9 @@ import ballerina/test;
 // D204: BaseParser against Java's Parser. Expected values from
 // experiments/ref/ParserCheck.java (local only), which runs the same steps on a Java Parser
 // over a ListTokenSource with the tokens of tests/lexer_test.bal's lexer double. The
-// parsers here are built as newBaseParser builds them, but with parserTestStrategy, a
-// double of the error strategy (error_strategy.go, file 47, is not ported yet), and with a
-// ParserATNSimulator whose ATN is set directly (parser_atn_simulator.go, file 48).
+// parsers here are built with newBaseParser, but with ParserTestStrategy, a double of the
+// error strategy that delegates to a DefaultErrorStrategy what it doesn't record, and with
+// a ParserATNSimulator whose ATN is set directly (parser_atn_simulator.go, file 48).
 
 string[] parserLog = [];
 
@@ -14,8 +14,19 @@ string[] parserLog = [];
 class ParserTestStrategy {
     *ErrorStrategy;
 
+    DefaultErrorStrategy base = new;
     boolean recovering = false;
     boolean failRecovery = false;
+
+    function init() {
+        self.base = newDefaultErrorStrategy();
+    }
+
+    public function recover(Parser recognizer, RecognitionException e) => self.base.recover(recognizer, e);
+
+    public function sync(Parser recognizer) => self.base.sync(recognizer);
+
+    public function reportError(Parser recognizer, RecognitionException e) => self.base.reportError(recognizer, e);
 
     public function reset(Parser recognizer) {
         parserLog.push("reset");
@@ -77,14 +88,10 @@ function parserTestTokens(string text) returns CommonTokenStream {
 }
 
 function parserFor(string text, ParserTestStrategy st) returns BaseParser {
-    BaseParser p = new;
-    p.base = newBaseRecognizer();
+    BaseParser p = newBaseParser(());
     p.base.ruleNames = ["prog", "stat", "expr", "list", "other"];
     p.base.grammarFileName = "DParser.g4";
-    p.errHandler = st;
-    p.precedenceStack = [];
-    intStackPush(p.precedenceStack, 0);
-    p.buildParseTrees = true;
+    p.setErrorHandler(st);
     p.setInputStream(parserTestTokens(text));
     ParserATNSimulator interp = new;
     interp.base.atn = newATNDeserializer(()).deserialize(dParserATN);
