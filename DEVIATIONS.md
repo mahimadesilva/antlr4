@@ -1778,3 +1778,30 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Change: The 39 cases of Java's `TestTokenStreamRewriter` whose input the lexer double of `tests/lexer_test.bal` can read (all but the two `x = 3 * 0;` cases), with Java's expected texts and messages (token types `<97>` to `<99>` where Java's lexer has 1 to 3); `getText` on intervals and named programs, `rollback`, `deleteProgram`, the last rewrite token index and the range error; K22's insert-after inside a replace, overlapping deletes, overlapping `""` replaces and nil insert texts (D194); and the texts Go keeps (K114's `DeleteOP` and the insert-after op's empty name, K117's insertion order). The E40 probe gains the four operation classes as `RewriteOperation`s, and checks that the three distinct ones pass only their own `is` test.
 - Reason: D194 to D196 depart from Go
 - Behaviour impact: none (not part of the built package)
+
+### D198: no single viable alt for an empty list, and allSubsetsEqual compares values (K5, K118)
+- Go: `runtime/Go/antlr/v4/prediction_mode.go:404-417` `PredictionModeallSubsetsEqual`, `:523-536` `PredictionModegetSingleViableAlt`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/PredictionMode.java` `allSubsetsEqual`, `getSingleViableAlt`
+- Ballerina: `runtime/Ballerina/prediction_mode.bal` `predictionModeallSubsetsEqual`, `predictionModegetSingleViableAlt`
+- Kind: java-over-go
+- Change: `predictionModegetSingleViableAlt` returns -1 for an empty list, as Java's `viableAlts.nextSetBit(0)` does, where Go returned `ATNInvalidAltNumber`. The rest of Go's loop is kept: it gives Java's result for every non-empty list of non-empty sets (K5), and an empty set's `minValue` is already Java's -1 (K36). `predictionModeallSubsetsEqual` compares each set with the first using `BitSet.'equals` (values), as Java's `next.equals(first)` does, where Go's `alts != first` compared pointers. The empty list still returns true, as in Go: Java's `it.next()` would throw, but the only caller tests `allSubsetsConflict` on a non-empty `reach` first.
+- Reason: K5 (decided 2026-11-30), K118 (decided 2026-12-04)
+- Behaviour impact: in `LL_EXACT_AMBIG_DETECTION` mode, full-context prediction stops and reports the ambiguity as soon as every subset conflicts and all of them are equal, as in Java; Go read on. This mode is used in 12 FullContextParsing and SemPredEvalParser descriptors (phase 4b). Checked in D200's test.
+
+### D199: SLL's duplicate set without predicates has fullCtx true (K119)
+- Go: `runtime/Go/antlr/v4/prediction_mode.go:176-189` `PredictionModehasSLLConflictTerminatingPrediction` (`NewATNConfigSet(false)`)
+- Java: `PredictionMode.java` `hasSLLConflictTerminatingPrediction` (`new ATNConfigSet()`, `ATNConfigSet.java:109`)
+- Ballerina: `runtime/Ballerina/prediction_mode.bal` `predictionModehasSLLConflictTerminatingPrediction`
+- Kind: java-over-go
+- Change: The set that collects the configurations without their predicates is `newATNConfigSet(true)`, so `add` merges their contexts with `rootIsWildcard` false, as in Java (`EMPTY + x` is `[x, $]`). Go's `false` merged with the wildcard (`EMPTY + x` is `EMPTY`). The parameter `configs`, which Go reassigns, is `configs0` (section 2). Go's other set defaults (K71, K78) stay closed: those sets are never merged in a way that shows the flag.
+- Reason: K119 (decided 2026-12-04)
+- Behaviour impact: in SLL mode with predicates, a decision whose configurations differ only by predicate and context can keep going where Go stopped at a conflict, as in Java. No descriptor combines SLL with predicates. Checked in D200's test (Java: false; Go's set: true).
+
+### D200: tests/prediction_mode_test.bal
+- Go: n/a
+- Java: `PredictionMode.java` (expected values from `experiments/ref/PredictionModeCheck.java`, local only)
+- Ballerina: `runtime/Ballerina/tests/prediction_mode_test.bal`
+- Kind: added
+- Change: Checks of the mode constants; the rule-stop-state tests on mixed, all-stop and empty sets; the conflicting subsets (compared sorted, since their order is never used), the conflict tests, `GetAlts`, the unique and single viable alts, the state-to-alt map and `hasStateAssociatedWithOneAlt`; the SLL termination test with and without a predicate (K119); and `allSubsetsEqual` with two equal sets in separate objects (K118), and with an empty list for `getSingleViableAlt` (K5). The values come from Java's `PredictionMode` on the same sets. `prediction_mode.go` declares no classes, so the E40 probe is unchanged.
+- Reason: D198 and D199 depart from Go
+- Behaviour impact: none (not part of the built package)
