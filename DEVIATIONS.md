@@ -1949,3 +1949,57 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Change: On `experiments/ref/atn/DParser.g4`'s ATN, with tokens from the lexer double whose types and texts are mapped from their characters, and the grammar's literal and symbolic names, checks against Java: `reportError` for a no-viable-alternative (with an EOF start token), a mismatched input and another exception (K25, Q20, through D133's `io:fprintln` mock), with the recovery mode suppressing a second report; `recoverInline` by single-token deletion; `getMissingSymbol` at EOF with the lookback token, and for a set; the bail strategy's `recover` and `recoverInline` (K3's cause, and the exception on every context), its empty `sync` and its reports; and `getTokenErrorDisplay` (K124). The paths that read the ATN through the simulator's `ATN()` (`sync` at a block start, at a loop back and in recovery mode, K16's saved context and its clearing, single-token insertion with a literal name and K8's symbolic one, `recover` with its one-token failsafe, the recovery set with K53, a failed predicate) were checked against Java with the stub's `ATN()` returning the ATN for one run, not committed; those tests are added with file 48, whose stub panics there (section 5, step 6).
 - Reason: D212 to D214
 - Behaviour impact: none (tests)
+
+### D217: closure follows Java's recursion (K125)
+- Go: `runtime/Go/antlr/v4/parser_atn_simulator.go:992` `closure`, `:996-1060` `closureCheckingStopState`, `:1063-1110` `closureCheckingStopStateRecursive` (its call at `:1095`), `:1177` `closureWork`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/ParserATNSimulator.java:1440-1501` `closureCheckingStopState`
+- Ballerina: `runtime/Ballerina/parser_atn_simulator.bal` `closure`, `closureCheckingStopState`, `closureCheckingStopStateRecursive`, `closureWork`
+- Kind: java-over-go
+- Change: `closure`, `closureWork` and `closureCheckingStopStateRecursive` call `closureCheckingStopStateRecursive`, Go's port of Java's algorithm, which passes `depth - 1` on a rule return and visits the return states in order; Go's three call sites call the iterative `closureCheckingStopState`. The iterative function is ported as written and nothing calls it. Its `visited` map is keyed by `*ATNConfig`, an identity set; `ATNConfig` has no id (section 3.5's identity-map row), so it is a list tested with `===`, which is linear per lookup, but it is never called.
+- Reason: K125 (decided 2026-12-04, option (a)); E58 for the recursion depth
+- Behaviour impact: a context-dependent predicate after a call to another rule in the same decision is collected in prediction, as in Java (Go ignored it); configurations reached through rule returns are added in Java's order. Checked in D222 (`parserATNSimulatorFollowsJavaOnK125`). Deep recursion overflows Ballerina's default thread stack sooner than Java's (E58: 755 levels of a two-method recursion); BallerinaRunner can pass `-Xss16m` if a descriptor needs it.
+
+### D218: the parser simulator's locks (lock decision)
+- Go: `runtime/Go/antlr/v4/parser_atn_simulator.go:91-178` `AdaptivePredict` (`atn.stateMu`, `atn.edgeMu`), `:324-336` `getExistingTargetState` (`atn.edgeMu`), `:1555-1584` `addDFAEdge` (`atn.stateMu`, `atn.edgeMu`), `:1595-1624` `addDFAState`
+- Java: `ParserATNSimulator.java` `adaptivePredict` (no lock), `getExistingTargetState` (no lock), `addDFAEdge` (`synchronized (from)`), `addDFAState` (`synchronized (dfa.states)`)
+- Ballerina: `runtime/Ballerina/parser_atn_simulator.bal` `adaptivePredict`, `getExistingTargetState`, `addDFAEdge`, `addDFAState`; `runtime/Ballerina/dfa.bal` `DFA.addParserDFAState`
+- Kind: java-over-go
+- Change: Go's per-ATN `stateMu` and `edgeMu` are not ported. As the lock decision says, the regions Java guards are locked methods of the object Java locks: `addDFAState`'s lookup, numbering, `optimizeConfigs` and `Put` are the new `DFA.addParserDFAState`, which returns the stored state and whether it was there (the two trace lines are printed by the caller, after it); `addDFAEdge`'s edge write is `from.setEdgeLocked(t + 1, to, maxTokenType + 1 + 1)`, which allocates the edges only when there are none, as Go's `if from.getEdges() == nil`. `getExistingTargetState` reads through `previousD.getEdgeLocked(t + 1)`, which returns nil for no edges or an index past the end, Go's two tests; Java takes no lock there, Go its `edgeMu` read lock. `adaptivePredict` reads a regular DFA's `s0` with `getS0Locked` (as the lexer, D188) and a precedence DFA's start state and `setS0` without a lock, as Java does; `setPrecedenceStartState` locks `s0` (D190). Like `addLexerDFAState`, `addParserDFAState` reaches module variables through `get`, `put` and `optimizeConfigs`, so it locks those (E57): one lock for every DFA, coarser than Java's.
+- Reason: lock decision (PORTING.md section 8, 2026-12-04), section 3.6, E55, E57; PORT_ORDER row 48's watch note
+- Behaviour impact: none single-threaded. Two parser simulators adding to one DFA lose no state, and `setPrecedenceStartState` and `addDFAEdge` on one state lose no write (D222's lock tests; with `addParserDFAState`'s `lock` removed, 477 of 60000 states were lost).
+
+### D219: getTokenName gives Java's display name (K25)
+- Go: `runtime/Go/antlr/v4/parser_atn_simulator.go:1466-1480` `GetTokenName`
+- Java: `ParserATNSimulator.java` `getTokenName`, `VocabularyImpl.getDisplayName`
+- Ballerina: `runtime/Ballerina/parser_atn_simulator.bal` `getTokenName`
+- Kind: java-over-go
+- Change: `getTokenName(t)` gives `EOF` for EOF, else Java's display name (the literal name if not empty, else the symbolic name if not empty, else the number; `""` stands for Java's null, as in the generated names, section 3.8), followed by `<t>` unless the display name is the number. Go printed the literal name with `<t>` when there was one, even `""`, and its symbolic-name branch tested the literal names' length. Go's code is kept in a comment.
+- Reason: K25
+- Behaviour impact: debug output and `NoViableAlt` diagnostics through the simulator print Java's names. Checked against Java in D222.
+
+### D220: TURN_OFF_LR_LOOP_ENTRY_BRANCH_OPT (K35)
+- Go: `runtime/Go/antlr/v4/configuration.go:17` `runtimeConfig` (`lRLoopEntryBranchOpt: true`); `parser_atn_simulator.go:1183-1184` `canDropLoopEntryEdgeInLeftRecursiveRule`
+- Java: `ParserATNSimulator.java` `TURN_OFF_LR_LOOP_ENTRY_BRANCH_OPT`, `getSafeEnv`
+- Ballerina: `runtime/Ballerina/configuration.bal` `runtimeConfigLiteral` (imports `ballerina/os`)
+- Kind: java-over-go
+- Change: The module variable `runtimeConfig` is initialized with `lRLoopEntryBranchOpt` off when the environment variable `TURN_OFF_LR_LOOP_ENTRY_BRANCH_OPT` is `true` in any case (Java's `Boolean.parseBoolean`), read once, as Java reads it once into a static final; otherwise on, as in Go. `WithLRLoopEntryBranchOpt` still overrides it. `canDropLoopEntryEdgeInLeftRecursiveRule` is Go's, testing the field.
+- Reason: K35 (decided in the phase 2b prompt, option (a))
+- Behaviour impact: the variable turns the optimization off, as in Java; no descriptor sets it.
+
+### D221: parser_atn_simulator.go's shape
+- Go: `runtime/Go/antlr/v4/parser_atn_simulator.go`
+- Java: `ParserATNSimulator.java`
+- Ballerina: `runtime/Ballerina/parser_atn_simulator.bal`
+- Kind: language
+- Change: The embedded `BaseATNSimulator` is a field `base` (section 3.2), with one-line delegations for `IATNSimulator`'s three methods and `getCachedContext`; `newParserATNSimulator` builds it and comes after the class, as do `ATNConfigSetPair` (Go declares it between two methods) and the constructor's comments. Public, as Java's are and as generated code or the error strategies call them (Q2 constraint 4): `reset` (as D169), `adaptivePredict`, `getPredictionMode`, `setPredictionMode`, `getAltThatFinishedDecisionEntryRule`, `getTokenName`, the three reports, and `ClosureBusy.put`; the rest stays unexported. `execATN` and `execATNWithFullContext` return the tuple `[int, RecognitionException?]` (section 3.3). `AdaptivePredict`'s deferred cleanup (clearing `dfa` and `mergeCache`, `seek`, `release`) runs before its single `return`, the only exit (section 3.3, Go `defer`). Nil-replacing locals use section 3.5's form (`D`, `outerContext`), and the parameter `to` that `addDFAEdge` reassigns is `to0` (section 2); `from` is quoted. `computeReachSet`'s `reach` and `execATNWithFullContext`'s are narrowed through locals (E22). `getPredsForAmbigAlts` sets a separate optional local to nil where Go sets `altToPred` to nil. `applyPrecedenceFilter`'s `map[int]*PredictionContext` is keyed by the state number's text (section 3.5). `getRuleName`'s `sb.Grow(32)` has no equivalent and is a comment. `dumpDeadEndConfigs` panics with Go's message and keeps Go's comment (K127). `ClosureBusy.put` casts the store's `any` result (Q4). Optional fields and results are cast where Go dereferences them, which panics where Go would. `<= nalts` loops use `while` (section 3.7). `dfa.s0.configs = ...` goes through a local, since a cast can't be assigned to. `ParserATNSimulator` includes only `IATNSimulator`, which includes no type, so E52/E56 redeclaration doesn't apply; the file sorts after `dfa_state.bal` and `atn_simulator.bal` (E46, E50), and the class is in the E40 probe.
+- Reason: sections 2, 3.2, 3.3, 3.5, 3.7; Q2 constraint 4; E22, E44
+- Behaviour impact: none
+
+### D222: tests of file 48
+- Go: n/a
+- Java: `ParserATNSimulator.java`, `DefaultErrorStrategy.java` (expected values from `experiments/ref/atn/p48/P48Check.java` and `experiments/ref/ErrorStrategyCheck.java`, local only)
+- Ballerina: `runtime/Ballerina/tests/parser_atn_simulator_test.bal`, `tests/error_strategy_atn_test.bal`, `tests/lock_test.bal`, `tests/e40_probe_test.bal`
+- Kind: added
+- Change: `parser_atn_simulator_test.bal` runs `adaptivePredict` on the ATN of `experiments/ref/atn/P48.g4` with hand-built contexts and compares the alt or the stored `NoViableAltException`, the input's index, the error listener's reports and the DFA's text with Java's: SLL failing over to full LL with a context sensitivity, on a DFA shared by three parsers; an ambiguity in LL, LL with exact ambiguity detection (K118) and SLL; K125's case (D217); left recursion with a precedence DFA and precedence predicates; LL(2) with no viable alternative (Q3a); and `getTokenName` (D219). Java prints `SemanticContext.Empty` as an object hash in one DFA text, where the port prints `{-1:-1}?` as Go does; that one predicate is compared with Go's text. The lexer double makes `+` a `more()`, so the test writes `+` as `P`. `error_strategy_atn_test.bal` holds D216's six tests of the strategy paths through the simulator's `ATN()`, checked against Java at file 47 and set aside until the stub was replaced; they pass unchanged. `lock_test.bal` gains the parser versions of the two lock tests (D218). The E40 probe gains `ParserATNSimulator` as an `IATNSimulator` (review R-31to32, judgment call a). 134 tests pass.
+- Reason: D216, D217 to D219
+- Behaviour impact: none (tests)
