@@ -1045,9 +1045,9 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Java: `runtime/Java/src/org/antlr/v4/runtime/atn/ATNSimulator.java` `getCachedContext` (`synchronized (sharedContextCache)`)
 - Ballerina: `runtime/Ballerina/atn_simulator.bal` `BaseATNSimulator.getCachedContext`
 - Kind: java-over-go
-- Change: The `VisitRecord` and the call to `getCachedBasePredictionContext` sit inside a `lock { }` statement (`// K68`). Java locks the cache object; the `lock` statement, in a method that accesses no module variable, locks the `BaseATNSimulator` (E55; corrected 2026-12-04, review R-38to40-1: this said one lock for all callers), so two simulators that share one cache don't wait for each other, and two calls on one simulator do. Go's `getCachedContext` also never releases its `VisitRecord` to the pool; that is kept.
-- Reason: K68 (decided 2026-12-03), section 3.6
-- Behaviour impact: none in the single-threaded test driver. Concurrent recognizers sharing a cache are **not** safe, unlike Java: each locks only its own simulator, so they can fill the cache at the same time, as in Go (corrected 2026-12-04, E55). Pending the lock decision (review R-38to40-1).
+- Change: The `VisitRecord` and the call to `getCachedBasePredictionContext` are the cache's locked method `getCachedContextLocked` (`// K68`; D191, changed 2026-12-04 by the lock decision from a `lock` statement in this method). Go's `getCachedContext` also never releases its `VisitRecord` to the pool; that is kept.
+- Reason: K68 (decided 2026-12-03), section 3.6, the lock decision (2026-12-04)
+- Behaviour impact: none in the single-threaded test driver. Concurrent recognizers sharing a cache exclude each other there, as in Java, and also those sharing another cache (D191, E57). (Corrected 2026-12-04, E57: the old statement reached module variables through `getCachedBasePredictionContext`, so it was already one lock for every cache, not the simulator's lock as this entry said from E55.)
 
 ### D117: tests/dfa_state_test.bal
 - Go: n/a
@@ -1106,11 +1106,11 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 ### D123: setPrecedenceStartState locks and grows the edges by copying
 - Go: `runtime/Go/antlr/v4/dfa.go:78-86` `(*DFA).setPrecedenceStartState`
 - Java: `runtime/Java/src/org/antlr/v4/runtime/dfa/DFA.java` `setPrecedenceStartState` (`synchronized (s0)`, `Arrays.copyOf`)
-- Ballerina: `runtime/Ballerina/dfa.bal` `DFA.setPrecedenceStartState`
+- Ballerina: `runtime/Ballerina/dfa.bal` `DFA.setPrecedenceStartState`; `runtime/Ballerina/dfa_state.bal` `DFAState.setPrecedenceEdgeLocked`
 - Kind: java-over-go
-- Change: The growth and the write sit inside a `lock { }` statement (`// K75`). In a `DFA` method that accesses no module variable, it locks the `DFA` (E55; corrected 2026-12-04, review R-38to40-1: this said one lock for all DFAs), where Java locks the DFA's `s0`. Go's `append(s0.getEdges(), make([]*DFAState, n)...)` becomes a copy of the edges (nil counts as empty) lengthened with `setLength` on the fresh copy, which fills with `()` (E26 does not apply to a fresh array), as Java's `Arrays.copyOf` does.
-- Reason: K75 (decided 2026-12-03), section 3.5 (splices are recorded), section 3.6
-- Behaviour impact: none in the single-threaded test driver; concurrent calls of `setPrecedenceStartState` on one DFA are safe, as in Java. Java's other `synchronized` block on that state (`ParserATNSimulator.addDFAEdge`, file 48) won't exclude this one if it is ported as a `lock` statement in a `ParserATNSimulator` method, which locks the simulator (E55; corrected 2026-12-04); see the lock decision (review R-38to40-1). Checked in D124's test.
+- Change: The growth and the write are `s0`'s locked method `setPrecedenceEdgeLocked` (`// K75`; D190, changed 2026-12-04 by the lock decision from a `lock` statement in the `DFA` method, which locked the DFA). Go's `append(s0.getEdges(), make([]*DFAState, n)...)` becomes a copy of the edges (nil counts as empty) lengthened with `setLength` on the fresh copy, which fills with `()` (E26 does not apply to a fresh array), as Java's `Arrays.copyOf` does.
+- Reason: K75 (decided 2026-12-03), section 3.5 (splices are recorded), section 3.6, the lock decision (2026-12-04)
+- Behaviour impact: none in the single-threaded test driver; concurrent calls on one DFA are safe, as in Java, and they exclude every other locked edge method on `s0` (the simulators' `addDFAEdge`), as Java's `synchronized (s0)` and `synchronized (from)` do. Checked in D124's and D192's tests.
 
 ### D124: tests/dfa_test.bal
 - Go: n/a
@@ -1495,9 +1495,9 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Java: `LexerATNSimulator.addDFAEdge` (`synchronized (p)`), `addDFAState` (`synchronized (dfa.states)`); `match` and `getExistingTargetState` take no lock
 - Ballerina: `runtime/Ballerina/lexer_atn_simulator.bal` `'match`, `getExistingTargetState`, `addDFAEdge`, `addDFAState`
 - Kind: language
-- Change: Each locked region (to the end of the function where Go defers the unlock) is a `lock { }` statement (D78), with Go's call kept as a comment; the `return`s inside release it (E42). Measured in E55 (corrected 2026-12-04, review R-38to40-1; this said, from E47, that `'match`'s and `addDFAState`'s statements each excluded only themselves, across all simulators): `getExistingTargetState`'s and `addDFAEdge`'s statements both access the module variable `LexerATNSimulatorMinDFAEdge` (and the first also `runtimeConfig`), so they exclude each other, as Go's `edgeMu` does, but across every ATN; `'match`'s and `addDFAState`'s access no module variable and sit in methods, so they lock the `LexerATNSimulator`: on one simulator they exclude each other (and themselves), as Go's `stateMu` does, but two simulators that share a DFA don't exclude each other at all, where Go's `stateMu` is the ATN's and Java's `synchronized (dfa.states)` the DFA's. Java's `synchronized (dfa.states)` in `addDFAState` also guards `ParserATNSimulator.addDFAState` on the same DFA; whether file 48's statement excludes this one is recorded there.
-- Reason: Q17 (mutexes), section 3.6, E42, E47, E55
-- Behaviour impact: none in the test driver, which runs one lexer on one strand. Two lexers of one grammar running at once share its DFAs, and their `addDFAState` calls can then run together and give two states one number or lose one (corrected 2026-12-04, E55; before, this said none). Pending the lock decision (review R-38to40-1).
+- Change: Each locked region is a call to a locked method of the object Java locks (the lock decision, PORTING.md section 8; changed 2026-12-04 from `lock` statements in the simulator's methods), with Go's lock call kept as a comment: `'match` reads `s0` with `DFA.getS0Locked` and `addDFAState`'s region is `DFA.addLexerDFAState` (D188, Go's `stateMu`); `getExistingTargetState` reads the edge with `DFAState.getEdgeLocked` and `addDFAEdge` writes it with `DFAState.setEdgeLocked` (D189, Go's `edgeMu`). The module variables that Go's regions read (`LexerATNSimulatorMinDFAEdge`, `LexerATNSimulatorMaxDFAEdge`, `runtimeConfig`) stay in the simulator: the edge index and size are passed in, and the debug print follows the call. The old statements, measured by E57: `getExistingTargetState`'s and `addDFAEdge`'s read module variables, so they were one lock for every ATN; `addDFAState`'s reached module variables through `DFA.get` and `put`, so it too was one lock for every DFA (D166 said, from E55, that it locked the simulator); `'match`'s locked the simulator.
+- Reason: Q17 (mutexes), section 3.6, the lock decision (2026-12-04), E42, E47, E55, E57
+- Behaviour impact: none in the test driver, which runs one lexer on one strand. With lexers of one grammar running at once: two simulators' `addDFAState` on one DFA exclude each other, as Java's and Go's do, but also exclude every other DFA's (E57); edge reads and writes exclude each other per state, as Java's writes do (Go's `edgeMu` is the ATN's); the read of `s0` locks the DFA and doesn't exclude `addDFAState` (Go's `stateMu.RLock` does; Java takes no lock). Checked in D192's test.
 
 ### D167: tests/lexer_atn_simulator_test.bal
 - Go: n/a
@@ -1688,3 +1688,48 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Change: Ports the 11 lexer test templates (`writeln`, `write`, `False`, `True`, `Column`, `Text`, `TextEquals`, `PlusText`, `TokenStartColumnEquals`, `PositionAdjustingLexerDef`, `PositionAdjustingLexer`) and `Test.bal.stg`'s lexer branch, with `BALLERINA_TEST_TEMPLATE_NOT_PORTED_<name>` / `BALLERINA_TEST_DRIVER_PARSER_NOT_PORTED` placeholders for phase 4b. `PositionAdjustingLexer` overrides `nextToken` and `emit` inside `@members` (D185) and defines `isIdentifierChar` (``re `[\p{L}\p{Nd}_]` ``) and `PositionAdjustingLexerATNSimulator` (delegating to `antlr:LexerATNSimulator`) in `@definitions`; both `PositionAdjustingLexer.nextToken` and `Test.bal.stg`'s `showDFA` assign the interpreter to `antlr:IATNSimulator` per E52/E56 (D184). `BallerinaRunner` keeps default file names (Q12), returns extension `"bal"` (Q16), packs and pushes `runtime/Ballerina` to the local repo in `initRuntime()` followed by a fresh single-threaded BIR warmup build (preventing parallel `bal build` races on the local BIR cache), compiles each test with a unique package name via `bal build --offline` under an 8-slot semaphore checking build output for errors (E33), and executes the fat jar on the bundled JRE with UTF-8 stdout/stderr (Q19).
 - Reason: Q12, Q16, Q19, E33, E52, E56, phase 4a decisions (2026-12-04)
 - Behaviour impact: none for lexers; all 68 M1 lexer tests pass (`CompositeLexers` 2, `LexerExec` 46, `SemPredEvalLexer` 8, `LexerErrors` 12) with 0 `Ignore` lines; parser tests fail to compile with the placeholder symbols until phase 4b
+
+### D188: the DFA's locked methods
+- Go: `runtime/Go/antlr/v4/lexer_atn_simulator.go:101-103, 588-611` (`atn.stateMu`)
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/LexerATNSimulator.java` `addDFAState` (`synchronized (dfa.states)`); `match` reads `dfa.s0` without a lock
+- Ballerina: `runtime/Ballerina/dfa.bal` `DFA.getS0Locked`, `DFA.addLexerDFAState`
+- Kind: added
+- Change: Two methods that each hold a `lock` statement: `getS0Locked` returns `getS0()`, and `addLexerDFAState(proposed, configs, suppressEdge)` is the body of Go's locked region in `addDFAState` (look the state up, else number it, make `configs` read-only and put it; set `s0` unless the edge is suppressed), moved from the simulator unchanged with `dfa` as `self` and the parameter `proposed` renamed `proposed0` (section 2). Go has the regions inline under the ATN's `stateMu`.
+- Reason: the lock decision (PORTING.md section 8, 2026-12-04), section 3.6
+- Behaviour impact: none on one strand. `getS0Locked` reaches no module variable and locks the DFA; `addLexerDFAState` reaches module variables through `get` and `put` and locks those, so it excludes every DFA's `addLexerDFAState` and not `getS0Locked` (E57). Checked in D192's test.
+
+### D189: the DFA state's locked edge methods
+- Go: `runtime/Go/antlr/v4/lexer_atn_simulator.go:217-222, 553-561`, `parser_atn_simulator.go:329-335, 1568-1573` (`atn.edgeMu`)
+- Java: `LexerATNSimulator.addDFAEdge` and `ParserATNSimulator.addDFAEdge` (`synchronized (from)`); `getExistingTargetState` takes no lock
+- Ballerina: `runtime/Ballerina/dfa_state.bal` `DFAState.getEdgeLocked`, `DFAState.setEdgeLocked`
+- Kind: added
+- Change: `getEdgeLocked(i)` returns edge `i`, or nil when the state has no edges or `i` is past their end; `setEdgeLocked(i, edge, size)` gives the state `size` empty edges when it has none, then sets edge `i`. Each holds a `lock` statement that reaches no module variable, so it locks the state. The lexer's region tests only for no edges, since its edge arrays always have every index it reads; the end test is the parser's (file 48), so the lexer never takes that branch.
+- Reason: the lock decision (2026-12-04), section 3.6
+- Behaviour impact: none on one strand; edge reads and writes on one state exclude each other and those on other states don't (E57). Checked in D192's test.
+
+### D190: setPrecedenceStartState locks s0
+- Go: `runtime/Go/antlr/v4/dfa.go:78-86` `(*DFA).setPrecedenceStartState`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/dfa/DFA.java` `setPrecedenceStartState` (`synchronized (s0)`)
+- Ballerina: `runtime/Ballerina/dfa.bal` `DFA.setPrecedenceStartState`; `runtime/Ballerina/dfa_state.bal` `DFAState.setPrecedenceEdgeLocked`
+- Kind: java-over-go
+- Change: The growth of `s0.edges` and the write are `s0`'s method `setPrecedenceEdgeLocked(precedence, startState)`, which holds the `lock` statement and returns whether it grew the edges; `setPrecedenceStartState` then calls `setS0(s0)`, Go's `d.setS0(d.getS0())`, which Go calls after the growth and before the write and which stores the same state.
+- Reason: K75 (decided 2026-12-03), the lock decision (2026-12-04)
+- Behaviour impact: it excludes the simulators' edge writes on `s0` (D189), as Java's `synchronized (s0)` and `synchronized (from)` exclude each other; before, it locked the DFA and an edge write on `s0` could be lost (D192: 111 to 114 of 3128 per run)
+
+### D191: the context cache's locked method
+- Go: `runtime/Go/antlr/v4/atn_simulator.go:21-29` (no lock)
+- Java: `runtime/Java/src/org/antlr/v4/runtime/atn/ATNSimulator.java` `getCachedContext` (`synchronized (sharedContextCache)`)
+- Ballerina: `runtime/Ballerina/prediction_context_cache.bal` `PredictionContextCache.getCachedContextLocked`; `runtime/Ballerina/atn_simulator.bal` `BaseATNSimulator.getCachedContext`
+- Kind: added
+- Change: `getCachedContextLocked(context)` holds the `lock` statement around the new `VisitRecord` and the call to `getCachedBasePredictionContext` with the cache itself, the region that `getCachedContext` held before (D116).
+- Reason: K68 (decided 2026-12-03), the lock decision (2026-12-04)
+- Behaviour impact: none on one strand. The body reaches module variables, so the statement locks those: it excludes every cache's `getCachedContextLocked`, not only this cache's (E57), as the old statement already did. Checked in D192's test (one strand).
+
+### D192: tests/lock_test.bal
+- Go: n/a
+- Java: n/a (the expected results are Java's: no lost update under `synchronized`)
+- Ballerina: `runtime/Ballerina/tests/lock_test.bal`
+- Kind: added
+- Change: Two tests on parallel strands (`inParallel`, with `@strand {thread: "any"}`, whose two deprecation warnings are the allowed exception, section 3.6): two lexer simulators that share one DFA add 30000 distinct states each, and the DFA ends with 60000 states numbered 0 to 59999; and `setPrecedenceStartState` grows a precedence DFA's `s0.edges` 3000 times while a lexer simulator's `addDFAEdge` writes 20 rounds of its 128 edges, and no write is lost. A third test checks each locked method on one strand. Measured in three runs each: the first test lost no state before the lock decision either (the old statement locked module variables, E57), and about 5900 of 6000 with no `lock`; the second lost 111 to 114 writes per run before, none after.
+- Reason: the lock decision (2026-12-04) asks for a test of the exclusion
+- Behaviour impact: none (not part of the built package)
