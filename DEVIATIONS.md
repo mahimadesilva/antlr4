@@ -1859,3 +1859,30 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Change: On `experiments/ref/atn/DParser.g4`'s ATN, with D204's parsers, checks the three report messages against Java's: with and without `exactOnly` on an inexact ambiguity, with the reported alternatives and with alternatives taken from the configurations, the rule name in the decision description, a rule index past the rule names and an empty rule name, the input text, and the offending token (the current token, Java's one-argument `notifyErrorListeners`); and that `syntaxError` reports nothing. The E40 probe gains the listener as an `ErrorListener` (review R-38to40, judgment call d).
 - Reason: D205
 - Behaviour impact: none (tests)
+
+### D207: TreesGetNodeText's alternative number and rule nodes without rule names (K24, K28)
+- Go: `runtime/Go/antlr/v4/trees.go:46-53` (K24), `:63-69` (K28) `TreesGetNodeText`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/tree/Trees.java` `getNodeText(Tree, List<String>)`
+- Ballerina: `runtime/Ballerina/trees.bal` `treesGetNodeText`
+- Kind: java-over-go
+- Change: K24: the alternative number is read from the node itself (`(<RuleContext>t).getAltNumber()`), as Java's `((RuleContext) t).getAltNumber()`, where Go read it from `GetRuleContext()`'s result; the rule index still comes from `getRuleContext()`, as in both. K28: when the payload is a rule context, the text is `toString((), ())`, Java's `RuleContext.toString()`, which prints the invoking states (`[7 5]`); Go's `fmt.Sprint` dumped the struct. Other payloads keep Go's `fmt.Sprint`, through `goutil.bal`'s `sprint`.
+- Reason: K24 (decided 2026-11-30), K28 (decided 2026-12-04)
+- Behaviour impact: K24 only for a context that overrides `getAltNumber` but not `getRuleContext`; K28 only for a tree printed without rule names or a recognizer, which no descriptor does. Checked in D208.
+
+### D208: tests/trees_test.bal and DerivedContext's alternative number
+- Go: n/a
+- Java: `tree/Trees.java` (expected values from `experiments/ref/TreesCheck.java`, local only)
+- Ballerina: `runtime/Ballerina/tests/trees_test.bal`; `tests/parser_rule_context_test.bal` `DerivedContext`
+- Kind: added
+- Change: On a tree with terminal and error nodes, a token text with whitespace, an EOF node and a middle context that embeds `BaseParserRuleContext` with an alternative number of 3 (K24), checks against Java's `Trees`: `treesStringTree` and `toStringTree` with rule names, `treesStringTree` and `treesGetNodeText` without (K28), the node texts, children, ancestors (of a leaf and of the root), `findAll` for tokens and rules, and descendants. `DerivedContext` gains a field `altOverride` that `getAltNumber` returns when it isn't 0, so the earlier tests, which leave it 0, are unchanged.
+- Reason: D207
+- Behaviour impact: none (tests)
+
+### D209: trees.go's string building, casts and slice pointer
+- Go: `runtime/Go/antlr/v4/trees.go` `TreesStringTree`, `TreesGetNodeText`, `TreesGetChildren`, `TreesgetAncestors`, `treesFindAllNodes`, `TreesDescendants`
+- Java: n/a
+- Ballerina: `runtime/Ballerina/trees.bal`
+- Kind: language
+- Change: `TreesStringTree`'s `res +=` in the loop pushes onto a `string[]` joined at the end (section 3.4, never `+=` in a loop). `GetChild` returns `Tree?` in the port, so its results are cast with `<Tree>` or `<ParseTree>`, and `GetSymbol()` with `<Token>`, which panic where Go would dereference nil or fail its assertion. The type switch is an `if` chain; `t.(TerminalNode)` and `t.(ParserRuleContext)` with `ok` are `is` tests followed by casts. `*[]ParseTree` is `ParseTree[]` (section 3.5). `TreesgetAncestors` reassigns its parameter, so it is `t0` with a local `Tree? t` (section 2), cast once before the first `getParent`. The parameters `ruleNames` that Go reassigns are `ruleNames0` (section 2).
+- Reason: sections 2, 3.4, 3.5
+- Behaviour impact: none
