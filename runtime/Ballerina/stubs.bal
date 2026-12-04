@@ -38,29 +38,4 @@ public class ParserATNSimulator {
     }
 }
 
-// STUB(trace_listener.go)
-public class TraceListener {
-    *ParseTreeListener;
-
-    public function visitErrorNode(ErrorNode _p1) {
-        panic error("not ported: trace_listener.go.TraceListener.VisitErrorNode");
-    }
-
-    public function enterEveryRule(ParserRuleContext ctx) {
-        panic error("not ported: trace_listener.go.TraceListener.EnterEveryRule");
-    }
-
-    public function visitTerminal(TerminalNode node) {
-        panic error("not ported: trace_listener.go.TraceListener.VisitTerminal");
-    }
-
-    public function exitEveryRule(ParserRuleContext ctx) {
-        panic error("not ported: trace_listener.go.TraceListener.ExitEveryRule");
-    }
-}
-
-// STUB(trace_listener.go)
-public function newTraceListener(BaseParser parser) returns TraceListener {
-    panic error("not ported: trace_listener.go.NewTraceListener");
-}
 
