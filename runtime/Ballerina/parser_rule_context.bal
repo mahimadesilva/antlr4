@@ -6,6 +6,26 @@ import ballerina/lang.value;
 
 public type ParserRuleContext object {
     *RuleContext;
+    // The methods of RuleContext and the types it includes, declared again so that other
+    // modules can call them through this type once the package's compiled BIR is cached
+    // (E52, PORTING.md section 3.2). toString, getRuleContext and toStringTree are not:
+    // declaring any of them again breaks the package's subtyping (E56); callers in other
+    // modules reach them through RuleContext, RuleNode or ParseTree (D203).
+    public function getInvokingState() returns int;
+    public function setInvokingState(int t);
+    public function getRuleIndex() returns int;
+    public function isEmpty() returns boolean;
+    public function getAltNumber() returns int;
+    public function setAltNumber(int altNumber);
+    public function accept(ParseTreeVisitor Visitor) returns any;
+    public function getText() returns string;
+    public function getSourceInterval() returns Interval;
+    public function getParent() returns Tree?;
+    public function setParent(Tree? parent);
+    public function getPayload() returns any;
+    public function getChild(int i) returns Tree?;
+    public function getChildCount() returns int;
+    public function getChildren() returns Tree[];
 
     public function setException(RecognitionException? e);
 

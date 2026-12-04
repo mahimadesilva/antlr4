@@ -43,9 +43,10 @@ class RecordingListener {
     }
 }
 
-// TestRecognizer and TestParser implement Recognizer by delegating to a BaseRecognizer,
-// and TestParser the stub of Parser in stubs.bal; update it when parser.go (file 43)
-// replaces that stub. tests/errors_test.bal uses them too.
+// TestRecognizer and TestParser implement Recognizer by delegating to a BaseRecognizer.
+// TestParser implements Parser with the few results the listener and exception tests read
+// (parser.go, file 43, D204); the other Parser methods are not reached and panic.
+// tests/errors_test.bal uses them too.
 class TestRecognizer {
     *Recognizer;
 
@@ -110,6 +111,39 @@ class TestParser {
     public function getInputStream() returns IntStream? => self.input;
 
     public function getCurrentToken() returns Token? => self.currentToken;
+
+    public function getTokenStream() returns TokenStream? => <TokenStream?>self.input;
+    public function getTokenFactory() returns TokenFactory {
+        panic error("TestParser.getTokenFactory");
+    }
+    public function setParserRuleContext(ParserRuleContext? v) {
+        self.ctx = v;
+    }
+    public function consume() returns Token {
+        panic error("TestParser.consume");
+    }
+    public function getParseListeners() returns ParseTreeListener[] => [];
+    public function getErrorHandler() returns ErrorStrategy {
+        panic error("TestParser.getErrorHandler");
+    }
+    public function setErrorHandler(ErrorStrategy e) {
+        panic error("TestParser.setErrorHandler");
+    }
+    public function getExpectedTokens() returns IntervalSet {
+        panic error("TestParser.getExpectedTokens");
+    }
+    public function notifyErrorListeners(string msg, Token? offendingToken, RecognitionException? err) {
+        panic error("TestParser.notifyErrorListeners");
+    }
+    public function isExpectedToken(int symbol) returns boolean {
+        panic error("TestParser.isExpectedToken");
+    }
+    public function getPrecedence() returns int {
+        panic error("TestParser.getPrecedence");
+    }
+    public function getRuleInvocationStack(ParserRuleContext? c) returns string[] {
+        panic error("TestParser.getRuleInvocationStack");
+    }
 }
 
 // A RecognitionException that only the listeners see.
