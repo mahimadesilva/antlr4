@@ -116,6 +116,91 @@ function precedenceStartStateAndEdgeWritesOnOneStateExclude() returns error? {
     test:assertEquals(lost, 0, "edge writes lost");
 }
 
+// File 48: two parser simulators that share one DFA add distinct states to it through
+// ParserATNSimulator.addDFAState, the DFA's locked method addParserDFAState (Java's
+// synchronized (dfa.states)).
+function addParserDFAStates(ParserATNSimulator sim, DFA dfa, BasicState[] states, int first, int count) {
+    foreach int i in first ..< first + count {
+        ATNConfigSet configs = newATNConfigSet(false);
+        _ = configs.add(newATNConfig6(states[i], 1, BasePredictionContextEMPTY), ());
+        _ = sim.addDFAState(dfa, newDFAState(-1, configs));
+    }
+}
+
+@test:Config {}
+function twoParserSimulatorsAddToOneDFAWithoutLosingStates() returns error? {
+    int n = lockTestStatesPerStrand;
+    BasicState[] states = [];
+    foreach int i in 0 ..< 2 * n {
+        states.push(lockTestState(i));
+    }
+    ATN atn = newATN(ATNTypeParser, 0);
+    DFA[] dfas = [newDFA((), 0)];
+    ParserATNSimulator a = newParserATNSimulator((), atn, dfas, ());
+    ParserATNSimulator b = newParserATNSimulator((), atn, dfas, ());
+
+    check inParallel(() => addParserDFAStates(a, dfas[0], states, 0, n), () => addParserDFAStates(b, dfas[0], states, n, n));
+
+    DFAState[] sorted = dfas[0].sortedStates();
+    test:assertEquals(dfas[0].len(), 2 * n, "states lost");
+    test:assertEquals(sorted.length(), 2 * n, "states lost");
+    foreach int i in 0 ..< sorted.length() {
+        test:assertEquals(sorted[i].stateNumber, i, "state numbers not 0 to n-1");
+        test:assertTrue(sorted[i].configs.readOnly);
+    }
+}
+
+// File 48: DFA.setPrecedenceStartState against ParserATNSimulator.addDFAEdge on one state
+// (Java's synchronized (s0) and synchronized (from)); both are s0's locked methods.
+const int lockTestParserMaxTokenType = 127;
+
+function writeParserEdges(ParserATNSimulator sim, DFA dfa, DFAState 'from, BasicState[] states, DFAState[] lastWritten) {
+    foreach int r in 0 ..< lockTestRounds {
+        foreach int i in 0 ..< lastWritten.length() {
+            ATNConfigSet configs = newATNConfigSet(false);
+            _ = configs.add(newATNConfig6(states[r * lastWritten.length() + i], 1, BasePredictionContextEMPTY), ());
+            // edge t+1 for the token t = i - 1
+            DFAState? to = sim.addDFAEdge(dfa, 'from, i - 1, newDFAState(-1, configs));
+            lastWritten[i] = <DFAState>to;
+        }
+    }
+}
+
+@test:Config {}
+function precedenceStartStateAndParserEdgeWritesOnOneStateExclude() returns error? {
+    StarLoopEntryState entry = newStarLoopEntryState();
+    entry.precedenceRuleDecision = true;
+    DFA dfa = newDFA(entry, 0);
+    DFAState s0 = <DFAState>dfa.getS0();
+    DFAState startState = newDFAState(7, ());
+    ParserATNSimulator sim = newParserATNSimulator((), newATN(ATNTypeParser, lockTestParserMaxTokenType), [dfa], ());
+    DFAState[] lastWritten = [];
+    foreach int i in 0 ..< lockTestParserMaxTokenType + 2 {
+        lastWritten.push(startState);
+    }
+    BasicState[] states = [];
+    foreach int i in 0 ..< lockTestRounds * lastWritten.length() {
+        states.push(lockTestState(i));
+    }
+    int first = 1000;
+
+    check inParallel(() => growPrecedenceEdges(dfa, startState, first, lockTestGrowths),
+            () => writeParserEdges(sim, dfa, s0, states, lastWritten));
+
+    int lost = 0;
+    foreach int i in 0 ..< lastWritten.length() {
+        if s0.getIthEdge(i) !== lastWritten[i] {
+            lost += 1;
+        }
+    }
+    foreach int p in first ..< first + lockTestGrowths {
+        if s0.getIthEdge(p) !== startState {
+            lost += 1;
+        }
+    }
+    test:assertEquals(lost, 0, "edge writes lost");
+}
+
 // The locked methods on one strand: what each returns and changes.
 @test:Config {}
 function lockedMethodsOnOneStrand() {

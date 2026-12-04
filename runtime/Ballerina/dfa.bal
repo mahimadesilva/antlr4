@@ -177,6 +177,33 @@ public class DFA {
         }
     }
 
+    // addParserDFAState is the region of ParserATNSimulator.addDFAState that Go's callers guard
+    // with atn.stateMu (parser_atn_simulator.go:150-168, 1562-1564) and Java guards with
+    // synchronized (dfa.states) (D218): look d up, else number it,
+    // optimize and freeze its configurations, and add it. It returns the state in the DFA and
+    // whether it was already there. get, put and optimizeConfigs reach module variables, so,
+    // like addLexerDFAState, the statement locks those variables (E57).
+    function addParserDFAState(DFAState d, BaseATNSimulator interpreter) returns [DFAState, boolean] {
+        lock {
+            var [existing, present] = self.get(d);
+            if present {
+                return [<DFAState>existing, true];
+            }
+
+            // The state will be added if not already there or we will be given back the existing state struct
+            // if it is present.
+            //
+            d.stateNumber = self.len();
+            if !d.configs.readOnly {
+                d.configs.optimizeConfigs(interpreter);
+                d.configs.readOnly = true;
+                d.configs.configLookup = ();
+            }
+            _ = self.put(d);
+            return [d, false];
+        }
+    }
+
     function setS0(DFAState? s) {
         self.s0 = s;
     }

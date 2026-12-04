@@ -1,3 +1,5 @@
+import ballerina/os;
+
 public class runtimeConfiguration {
     boolean statsTraceStacks = false;
     boolean lexerATNSimulatorDebug = false;
@@ -15,7 +17,10 @@ runtimeConfiguration runtimeConfig = runtimeConfigLiteral();
 
 function runtimeConfigLiteral() returns runtimeConfiguration {
     runtimeConfiguration c = new;
-    c.lRLoopEntryBranchOpt = true;
+    // K35: Java's ParserATNSimulator.TURN_OFF_LR_LOOP_ENTRY_BRANCH_OPT, read once:
+    // Boolean.parseBoolean(System.getenv("TURN_OFF_LR_LOOP_ENTRY_BRANCH_OPT")) turns the
+    // optimization off. Go: c.lRLoopEntryBranchOpt = true.
+    c.lRLoopEntryBranchOpt = os:getEnv("TURN_OFF_LR_LOOP_ENTRY_BRANCH_OPT").toLowerAscii() != "true";
     return c;
 }
 
