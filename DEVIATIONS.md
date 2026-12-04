@@ -1886,3 +1886,21 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Change: `TreesStringTree`'s `res +=` in the loop pushes onto a `string[]` joined at the end (section 3.4, never `+=` in a loop). `GetChild` returns `Tree?` in the port, so its results are cast with `<Tree>` or `<ParseTree>`, and `GetSymbol()` with `<Token>`, which panic where Go would dereference nil or fail its assertion. The type switch is an `if` chain; `t.(TerminalNode)` and `t.(ParserRuleContext)` with `ok` are `is` tests followed by casts. `*[]ParseTree` is `ParseTree[]` (section 3.5). `TreesgetAncestors` reassigns its parameter, so it is `t0` with a local `Tree? t` (section 2), cast once before the first `getParent`. The parameters `ruleNames` that Go reassigns are `ruleNames0` (section 2).
 - Reason: sections 2, 3.4, 3.5
 - Behaviour impact: none
+
+### D210: TraceListener's parser field and casts
+- Go: `runtime/Go/antlr/v4/trace_listener.go` `TraceListener`, `NewTraceListener`
+- Java: n/a
+- Ballerina: `runtime/Ballerina/trace_listener.bal`
+- Kind: language
+- Change: The `*BaseParser` field is a `BaseParser?` with a nil default (section 3.5); the methods cast it, and the parser's optional `getRuleNames()` result, `input`, `ctx` and `LT(1)` result (D201), which panic where Go would dereference nil. `fmt.Println` is `io:println`; `fmt.Sprint(node.GetSymbol())` is `goutil.bal`'s `sprint`, which calls the token's `toString`. The blank parameter is `_p1`. The constructor comes after the class.
+- Reason: section 3.5 (nil), section 3.4 (formatting), section 2 (blank parameters)
+- Behaviour impact: none
+
+### D211: tests/trace_listener_test.bal and the E40 probe
+- Go: n/a
+- Java: `Parser.java` `TraceListener` (expected lines from `experiments/ref/TraceCheck.java`, local only)
+- Ballerina: `runtime/Ballerina/tests/trace_listener_test.bal`; `tests/e40_probe_test.bal`
+- Kind: added
+- Change: With D204's parsers and `setTrace`, checks the lines printed on entering and leaving rules and on consuming tokens, that an error node prints nothing, and that `setTrace(())` removes the listener, against Java's `setTrace(true)` and `setTrace(false)`. The lines are captured through a `test:Mock` of `io:println` that passes calls through to the real function outside this test (as D133 does for `io:fprintln`). The E40 probe gains the listener as a `ParseTreeListener` (review R-38to40, judgment call d).
+- Reason: D210
+- Behaviour impact: none (tests)
