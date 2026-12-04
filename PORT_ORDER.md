@@ -108,8 +108,8 @@ Already real and shared with parsers: `fileHeader`, `dumpActions` (its parser br
 
 ## Placeholder test templates for phase 4b
 
-- `runtime-testsuite/resources/org/antlr/v4/test/runtime/helpers/Test.bal.stg`: the `<if(parserName)>` branch renders `final int notPortedParserTest = BALLERINA_TEST_DRIVER_PARSER_NOT_PORTED;`, so any parser test fails to compile cleanly until phase 4b ports the parser driver and `TreeShapeListener`.
-- `runtime-testsuite/resources/org/antlr/v4/test/runtime/templates/Ballerina.test.stg`: keeps all 69 template names and parameter lists from `Go.test.stg`. Real in phase 4a (11): `writeln`, `write`, `False`, `True`, `Column`, `Text`, `TextEquals`, `PlusText`, `TokenStartColumnEquals`, `PositionAdjustingLexerDef`, `PositionAdjustingLexer`. Every other template (58 parser-side actions, listeners, and helpers) renders `BALLERINA_TEST_TEMPLATE_NOT_PORTED_<name>` until phase 4b (D187).
+- `runtime-testsuite/resources/org/antlr/v4/test/runtime/helpers/Test.bal.stg`: the `<if(parserName)>` branch renders `final int notPortedParserTest = BALLERINA_TEST_DRIVER_PARSER_NOT_PORTED;`, so any parser test fails to compile cleanly until phase 4b ports the parser driver, `TreeShapeListener`, and `<if(traceATN)>` (`antlr:ParserATNSimulatorTraceATNSim = true;`). `BallerinaRunner` will also need `grammarParseRuleToRecognizerName` for reserved start-rule names (e.g. `start` → `start_`).
+- `runtime-testsuite/resources/org/antlr/v4/test/runtime/templates/Ballerina.test.stg`: keeps all 69 template names and parameter lists from `Go.test.stg`. Real in phase 4a (11): `writeln`, `write`, `False`, `True`, `Column`, `Text`, `TextEquals`, `PlusText`, `TokenStartColumnEquals`, `PositionAdjustingLexerDef`, `PositionAdjustingLexer`. Every other template (58 parser-side actions, listeners, and helpers) renders `BALLERINA_TEST_TEMPLATE_NOT_PORTED_<name>` (or `import BALLERINA_TEST_TEMPLATE_NOT_PORTED_<name>;` for the 9 grammar-top-level templates, review R-4a-6) until phase 4b (D187).
 
 ## Not in the order
 
