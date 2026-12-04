@@ -120,6 +120,58 @@ public class DFAState {
         edges[i] = edge;
     }
 
+    // Lock decision (PORTING.md section 8, D189, D190): the edge reads and writes that Go
+    // guards with atn.edgeMu and Java with synchronized (state) are locked methods of the
+    // state. Their lock statements reach no module variable, so each locks this state, and
+    // they exclude each other on one state (E55, E57). Callers keep module variables out of
+    // them (the edge bounds are passed in).
+
+    // getEdgeLocked returns edge i, or nil when the state has no edges or i is past their end.
+    // The lexer's getExistingTargetState tests only for no edges (lexer_atn_simulator.go:217-
+    // 222); its edges always hold every index it asks for. The parser's also tests the end
+    // (parser_atn_simulator.go:329-335).
+    function getEdgeLocked(int i) returns DFAState? {
+        lock {
+            DFAState?[]? edges = self.getEdges();
+            if edges is () || i >= edges.length() {
+                return ();
+            }
+            return self.getIthEdge(i);
+        }
+    }
+
+    // setEdgeLocked makes room for size edges when the state has none, then sets edge i to
+    // edge (the lexer's and the parser's addDFAEdge, lexer_atn_simulator.go:553-561,
+    // parser_atn_simulator.go:1568-1573).
+    function setEdgeLocked(int i, DFAState? edge, int size) {
+        lock {
+            if self.getEdges() is () {
+                DFAState?[] edges = [];
+                edges.setLength(size);
+                self.setEdges(edges);
+            }
+            self.setIthEdge(i, edge);
+        }
+    }
+
+    // setPrecedenceEdgeLocked grows the edges to precedence+1 when they are shorter, then sets
+    // edge precedence to startState (DFA.setPrecedenceStartState, dfa.go:78-86). It returns
+    // whether it grew them.
+    function setPrecedenceEdgeLocked(int precedence, DFAState? startState) returns boolean {
+        lock {
+            boolean grew = false;
+            if precedence >= self.numEdges() {
+                // Go: edges := append(s0.getEdges(), make([]*DFAState, precedence+1-s0.numEdges())...)
+                DFAState?[] edges = [...(self.getEdges() ?: [])];
+                edges.setLength(precedence + 1);
+                self.setEdges(edges);
+                grew = true;
+            }
+            self.setIthEdge(precedence, startState);
+            return grew;
+        }
+    }
+
     function setPrediction(int v) {
         self.prediction = v;
     }

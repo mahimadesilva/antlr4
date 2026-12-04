@@ -23,12 +23,9 @@ public class BaseATNSimulator {
             return context;
         }
 
-        // K68: Java holds synchronized (sharedContextCache) here; Go takes no lock.
-        lock {
-            //visited := NewJMap[*PredictionContext, *PredictionContext, Comparator[*PredictionContext]](pContextEqInst, PredictionVisitedCollection, "Visit map in getCachedContext()")
-            VisitRecord visited = newVisitRecord();
-            return getCachedBasePredictionContext(<PredictionContext>context, sharedContextCache, visited);
-        }
+        // K68: Java holds synchronized (sharedContextCache) here; Go takes no lock. The region
+        // is the cache's locked method (lock decision, D191).
+        return sharedContextCache.getCachedContextLocked(<PredictionContext>context);
     }
 
     public function sharedContextCache() returns PredictionContextCache? {

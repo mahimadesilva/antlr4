@@ -40,6 +40,19 @@ public class PredictionContextCache {
         return [<PredictionContext?>pc, exists];
     }
 
+    // getCachedContextLocked is the region of BaseATNSimulator.getCachedContext that Java
+    // guards with synchronized (sharedContextCache) (K68; lock decision, D191). It reaches
+    // module variables (BasePredictionContextEMPTY, pContextEqInst and others), so the
+    // statement locks those variables: it excludes every cache's getCachedContextLocked, not
+    // only this cache's (E57).
+    function getCachedContextLocked(PredictionContext context) returns PredictionContext {
+        lock {
+            //visited := NewJMap[*PredictionContext, *PredictionContext, Comparator[*PredictionContext]](pContextEqInst, PredictionVisitedCollection, "Visit map in getCachedContext()")
+            VisitRecord visited = newVisitRecord();
+            return getCachedBasePredictionContext(context, self, visited);
+        }
+    }
+
     function length() returns int {
         return self.cache.len();
     }

@@ -60,18 +60,12 @@ public class DFA {
         // Synchronization on s0 here is ok. When the DFA is turned into a
         // precedence DFA, s0 will be initialized once and not updated again. s0.edges
         // is never nil for a precedence DFA.
-        // K75: Java holds synchronized (s0) here; Go takes no lock.
-        lock {
-            DFAState s0 = <DFAState>self.getS0();
-            if precedence >= s0.numEdges() {
-                // Go: edges := append(s0.getEdges(), make([]*DFAState, precedence+1-s0.numEdges())...)
-                DFAState?[] edges = [...(s0.getEdges() ?: [])];
-                edges.setLength(precedence + 1);
-                s0.setEdges(edges);
-                self.setS0(s0);
-            }
-
-            s0.setIthEdge(precedence, startState);
+        // K75: Java holds synchronized (s0) here; Go takes no lock. The growth and the write
+        // are s0's locked method, so they lock s0 (lock decision, D190).
+        DFAState s0 = <DFAState>self.getS0();
+        if s0.setPrecedenceEdgeLocked(precedence, startState) {
+            // Go: d.setS0(d.getS0()) after the growth, before the write; it stores the same state.
+            self.setS0(s0);
         }
     }
 
@@ -136,6 +130,51 @@ public class DFA {
 
     function getS0() returns DFAState? {
         return self.s0;
+    }
+
+    // Lock decision (PORTING.md section 8, D188): the regions that Go guards with atn.stateMu
+    // and Java with synchronized (dfa.states) are locked methods of the DFA. A lock statement
+    // locks the receiver only if it reaches no module variable, directly or through the
+    // functions it calls (E55, E57).
+
+    // getS0Locked reads s0 under the lock, as Go's LexerATNSimulator.Match does under
+    // atn.stateMu.RLock (lexer_atn_simulator.go:101-103); Java takes no lock there. It reaches
+    // no module variable, so it locks the DFA.
+    function getS0Locked() returns DFAState? {
+        lock {
+            return self.getS0();
+        }
+    }
+
+    // addLexerDFAState is the region of LexerATNSimulator.addDFAState that Go guards with
+    // atn.stateMu (lexer_atn_simulator.go:588-611) and Java with synchronized (dfa.states):
+    // proposed's configs are configs. get and put reach module variables (dfaStateEqInst and
+    // what the configurations' hashing and equality read), so the statement locks those
+    // variables: it excludes every DFA's addLexerDFAState, not only this DFA's (E57).
+    function addLexerDFAState(DFAState proposed0, ATNConfigSet configs, boolean suppressEdge) returns DFAState {
+        DFAState proposed = proposed0;
+        lock {
+            var [existing, present] = self.get(proposed);
+            if present {
+
+                // This state was already present, so just return it.
+                //
+                proposed = <DFAState>existing;
+            } else {
+
+                // We need to add the new state
+                //
+                proposed.stateNumber = self.len();
+                configs.readOnly = true;
+                configs.configLookup = (); // Not needed now
+                proposed.configs = configs;
+                _ = self.put(proposed);
+            }
+            if !suppressEdge {
+                self.setS0(proposed);
+            }
+            return proposed;
+        }
     }
 
     function setS0(DFAState? s) {

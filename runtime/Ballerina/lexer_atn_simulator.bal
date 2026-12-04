@@ -66,11 +66,9 @@ public class LexerATNSimulator {
 
         DFA dfa = self.base.decisionToDFA_[mode];
 
-        DFAState? s0 = ();
-        // Go: l.atn.stateMu.RLock() ... l.atn.stateMu.RUnlock()
-        lock {
-            s0 = dfa.getS0();
-        }
+        // Go: l.atn.stateMu.RLock() ... l.atn.stateMu.RUnlock(); the read is the DFA's
+        // locked method (lock decision, D188).
+        DFAState? s0 = dfa.getS0Locked();
 
         if s0 is () {
             int|RecognitionException predict = self.matchATN(input);
@@ -191,17 +189,13 @@ public class LexerATNSimulator {
             return ();
         }
 
-        // Go: l.atn.edgeMu.RLock(); defer l.atn.edgeMu.RUnlock()
-        lock {
-            if s.getEdges() is () {
-                return ();
-            }
-            DFAState? target = s.getIthEdge(t - LexerATNSimulatorMinDFAEdge);
-            if runtimeConfig.lexerATNSimulatorDebug && target !is () {
-                io:println("reuse state " + s.stateNumber.toString() + " edge to " + target.stateNumber.toString());
-            }
-            return target;
+        // Go: l.atn.edgeMu.RLock(); defer l.atn.edgeMu.RUnlock(); the read, with Go's nil test
+        // of s's edges, is s's locked method (lock decision, D189).
+        DFAState? target = s.getEdgeLocked(t - LexerATNSimulatorMinDFAEdge);
+        if runtimeConfig.lexerATNSimulatorDebug && target !is () {
+            io:println("reuse state " + s.stateNumber.toString() + " edge to " + target.stateNumber.toString());
         }
+        return target;
     }
 
     // computeTargetState computes a target state for an edge in the [DFA], and attempt to add the
@@ -546,18 +540,12 @@ public class LexerATNSimulator {
         if runtimeConfig.lexerATNSimulatorDebug {
             io:println("EDGE " + 'from.toString() + " -> " + (<DFAState>to).toString() + " upon " + tk.toString());
         }
-        // Go: l.atn.edgeMu.Lock(); defer l.atn.edgeMu.Unlock()
-        lock {
-            if 'from.getEdges() is () {
-                // make room for tokens 1..n and -1 masquerading as index 0
-                DFAState?[] edges = [];
-                edges.setLength(LexerATNSimulatorMaxDFAEdge - LexerATNSimulatorMinDFAEdge + 1);
-                'from.setEdges(edges);
-            }
-            'from.setIthEdge(tk - LexerATNSimulatorMinDFAEdge, to); // connect
+        // Go: l.atn.edgeMu.Lock(); defer l.atn.edgeMu.Unlock(); the write is 'from's locked
+        // method (lock decision, D189), which makes room for tokens 1..n and -1 masquerading as
+        // index 0 when 'from has no edges.
+        'from.setEdgeLocked(tk - LexerATNSimulatorMinDFAEdge, to, LexerATNSimulatorMaxDFAEdge - LexerATNSimulatorMinDFAEdge + 1); // connect
 
-            return to;
-        }
+        return to;
     }
 
     // Add a NewDFA state if there isn't one with l set of
@@ -584,29 +572,9 @@ public class LexerATNSimulator {
         }
         DFA dfa = self.base.decisionToDFA_[self.mode];
 
-        // Go: l.atn.stateMu.Lock(); defer l.atn.stateMu.Unlock()
-        lock {
-            var [existing, present] = dfa.get(proposed);
-            if present {
-
-                // This state was already present, so just return it.
-                //
-                proposed = <DFAState>existing;
-            } else {
-
-                // We need to add the new state
-                //
-                proposed.stateNumber = dfa.len();
-                configs.readOnly = true;
-                configs.configLookup = (); // Not needed now
-                proposed.configs = configs;
-                _ = dfa.put(proposed);
-            }
-            if !suppressEdge {
-                dfa.setS0(proposed);
-            }
-            return proposed;
-        }
+        // Go: l.atn.stateMu.Lock(); defer l.atn.stateMu.Unlock(); the region is the DFA's
+        // locked method (lock decision, D188).
+        return dfa.addLexerDFAState(proposed, configs, suppressEdge);
     }
 
     function getDFA(int mode) returns DFA {
