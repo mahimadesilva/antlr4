@@ -8,7 +8,7 @@ final int notPortedParserTest = BALLERINA_TEST_DRIVER_PARSER_NOT_PORTED;
 public function main(string... args) {
 	antlr:FileStream|error input = antlr:newFileStream(args[0]);
 	if input is error {
-		io:println("Failed to find file: " + input.message());
+		io:print("Failed to find file: " + input.message());
 		return;
 	}
 	<lexerName> lexer = new<lexerName>(input);

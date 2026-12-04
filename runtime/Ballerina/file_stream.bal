@@ -35,10 +35,10 @@ public class FileStream {
 //goland:noinspection GoUnusedExportedFunction
 public function newFileStream(string fileName) returns FileStream|error {
 
-    // K43, K44: io:fileReadBytes and decodeUtf8 replace Go's os.Open, Stat and ReadRune loop.
-    // They keep every character, decode malformed UTF-8 and report read errors as Java's
-    // CharStreams.fromFileName does (E36). io:fileReadString would rewrite line ends and drop
-    // a final one (E53).
+    // K43, K44: io:fileReadBytes replaces Go's os.Open, Stat and ReadRune loop. Valid UTF-8
+    // takes the native string:fromBytes fast path (which keeps every line end and matches
+    // Java's U+FFFD-free boundary identically); malformed input falls back to decodeUtf8,
+    // which matches Java's CharStreams.fromFileName (E36, E53, D181).
     byte[]|io:Error data = io:fileReadBytes(fileName);
     if data is io:Error {
         return data;
@@ -51,7 +51,8 @@ public function newFileStream(string fileName) returns FileStream|error {
 
     // Pre-build the buffer and read runes efficiently
     //
-    fs.base.data = decodeUtf8(data);
+    string|error decoded = string:fromBytes(data);
+    fs.base.data = decoded is string ? decoded.toCodePointInts() : decodeUtf8(data);
     fs.base.size_ = fs.base.data.length(); // Size in runes
 
     // All done.

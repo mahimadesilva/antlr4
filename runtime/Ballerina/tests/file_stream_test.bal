@@ -96,6 +96,7 @@ function fileStreamDecodesAsJava() returns error? {
         FileStream fs = check fileStreamFrom(content);
         test:assertEquals(fs.base.data, expected, name);
         test:assertEquals(fs.size(), expected.length(), name);
+        test:assertEquals(decodeUtf8(content), expected, name + " (decodeUtf8)");
     }
 
     // Java decodes 4096 bytes at a time; a sequence across that boundary decodes as in one

@@ -77,11 +77,11 @@ LANotEquals(i, v) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_LANotEquals"
 
 TokenStartColumnEquals(i) ::= <%self.base.tokenStartColumn == <i>%>
 
-ImportListener(X) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_ImportListener"
+ImportListener(X) ::= "import BALLERINA_TEST_TEMPLATE_NOT_PORTED_ImportListener;"
 
 GetExpectedTokenNames() ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_GetExpectedTokenNames"
 
-ImportRuleInvocationStack() ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_ImportRuleInvocationStack"
+ImportRuleInvocationStack() ::= "import BALLERINA_TEST_TEMPLATE_NOT_PORTED_ImportRuleInvocationStack;"
 
 RuleInvocationStack() ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_RuleInvocationStack"
 
@@ -93,7 +93,7 @@ Production(p) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_Production"
 
 Result(r) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_Result"
 
-ParserPropertyMember() ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_ParserPropertyMember"
+ParserPropertyMember() ::= "import BALLERINA_TEST_TEMPLATE_NOT_PORTED_ParserPropertyMember;"
 
 ParserPropertyCall(p, call) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_ParserPropertyCall"
 
@@ -189,19 +189,19 @@ function handleAcceptPositionForKeyword(string keyword) returns boolean {
 }
 >>
 
-TreeNodeWithAltNumField(X) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_TreeNodeWithAltNumField"
+TreeNodeWithAltNumField(X) ::= "import BALLERINA_TEST_TEMPLATE_NOT_PORTED_TreeNodeWithAltNumField;"
 
-BasicListener(notused) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_BasicListener"
+BasicListener(notused) ::= "import BALLERINA_TEST_TEMPLATE_NOT_PORTED_BasicListener;"
 
 WalkListener(s) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_WalkListener"
 
-TokenGetterListener(notused) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_TokenGetterListener"
+TokenGetterListener(notused) ::= "import BALLERINA_TEST_TEMPLATE_NOT_PORTED_TokenGetterListener;"
 
-RuleGetterListener(notused) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_RuleGetterListener"
+RuleGetterListener(notused) ::= "import BALLERINA_TEST_TEMPLATE_NOT_PORTED_RuleGetterListener;"
 
-LRListener(notused) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_LRListener"
+LRListener(notused) ::= "import BALLERINA_TEST_TEMPLATE_NOT_PORTED_LRListener;"
 
-LRWithLabelsListener(notused) ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_LRWithLabelsListener"
+LRWithLabelsListener(notused) ::= "import BALLERINA_TEST_TEMPLATE_NOT_PORTED_LRWithLabelsListener;"
 
 DeclareContextListGettersFunction() ::= "BALLERINA_TEST_TEMPLATE_NOT_PORTED_DeclareContextListGettersFunction"
 

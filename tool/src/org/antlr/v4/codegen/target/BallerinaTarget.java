@@ -31,8 +31,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.WeakHashMap;
 
 public class BallerinaTarget extends Target {
 	/** The words that the Ballerina 2201.14.2 compiler rejects as a local variable, a field
@@ -269,19 +268,23 @@ public class BallerinaTarget extends Target {
 	}
 
 	/** Adds the property {@code memberMethods} to a {@link Lexer}: a map whose keys are the
-	 *  names of methods declared in the grammar's {@code @members} block ({@code function <name>(},
-	 *  with or without {@code public}), so {@code lexerDelegations} can omit any delegated
-	 *  method that {@code @members} overrides.
+	 *  names of methods declared at class-body level in the grammar's {@code @members} block
+	 *  ({@code function <name>(}, with or without qualifiers like {@code public}/{@code isolated}
+	 *  and with any leading quote stripped from quoted identifiers), so {@code lexerDelegations}
+	 *  can omit any delegated method that {@code @members} overrides.
 	 */
 	protected static class LexerAdaptor extends ObjectModelAdaptor<Lexer> {
-		private static final Pattern LINE_COMMENT = Pattern.compile("//[^\\r\\n]*");
-		private static final Pattern METHOD_DECL = Pattern.compile("\\bfunction\\s+([A-Za-z_'][A-Za-z0-9_]*)\\s*\\(");
+		private final Map<Lexer, Map<String, Boolean>> cache = new WeakHashMap<>();
 
 		@Override
 		public synchronized Object getProperty(Interpreter interp, ST self, Lexer model, Object property, String propertyName)
 			throws STNoSuchPropertyException
 		{
 			if ("memberMethods".equals(propertyName)) {
+				Map<String, Boolean> cached = cache.get(model);
+				if (cached != null) {
+					return cached;
+				}
 				Map<String, Boolean> methods = new HashMap<>();
 				Action members = (model.file != null && model.file.namedActions != null)
 					? model.file.namedActions.get("members") : null;
@@ -295,15 +298,169 @@ public class BallerinaTarget extends Target {
 							text.append(((ActionTemplate)chunk).st.render());
 						}
 					}
-					String cleaned = LINE_COMMENT.matcher(text).replaceAll("");
-					Matcher m = METHOD_DECL.matcher(cleaned);
-					while (m.find()) {
-						methods.put(m.group(1), Boolean.TRUE);
-					}
+					scanMemberMethods(text.toString(), methods);
 				}
+				cache.put(model, methods);
 				return methods;
 			}
 			return super.getProperty(interp, self, model, property, propertyName);
+		}
+
+		private static void scanMemberMethods(String src, Map<String, Boolean> methods) {
+			int n = src.length();
+			int i = 0;
+			int braceDepth = 0;
+			while (i < n) {
+				char c = src.charAt(i);
+				if (c == '/' && i + 1 < n && src.charAt(i + 1) == '/') {
+					i = skipLineComment(src, i);
+				}
+				else if (c == '"') {
+					i = skipDoubleQuotedString(src, i);
+				}
+				else if (c == '`') {
+					i = skipBacktickTemplate(src, i);
+				}
+				else if (c == '{') {
+					braceDepth++;
+					i++;
+				}
+				else if (c == '}') {
+					if (braceDepth > 0) {
+						braceDepth--;
+					}
+					i++;
+				}
+				else if (isIdentStart(c) || c == '\'') {
+					int start = i;
+					i = readIdent(src, i);
+					if (braceDepth == 0 && src.regionMatches(start, "function", 0, 8) && (i - start) == 8) {
+						int j = skipTrivia(src, i);
+						if (j < n && (isIdentStart(src.charAt(j)) || src.charAt(j) == '\'')) {
+							int nameEnd = readIdent(src, j);
+							int afterName = skipTrivia(src, nameEnd);
+							if (afterName < n && src.charAt(afterName) == '(') {
+								String name = src.substring(j, nameEnd);
+								if (name.startsWith("'")) {
+									name = name.substring(1);
+								}
+								if (!name.isEmpty()) {
+									methods.put(name, Boolean.TRUE);
+								}
+								i = afterName + 1;
+							}
+						}
+					}
+				}
+				else {
+					i++;
+				}
+			}
+		}
+
+		private static boolean isIdentStart(char c) {
+			return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
+		}
+
+		private static boolean isIdentPart(char c) {
+			return isIdentStart(c) || (c >= '0' && c <= '9');
+		}
+
+		private static int readIdent(String src, int i) {
+			int n = src.length();
+			if (i < n && src.charAt(i) == '\'') {
+				i++;
+			}
+			while (i < n && isIdentPart(src.charAt(i))) {
+				i++;
+			}
+			return i;
+		}
+
+		private static int skipLineComment(String src, int i) {
+			int n = src.length();
+			i += 2;
+			while (i < n && src.charAt(i) != '\n' && src.charAt(i) != '\r') {
+				i++;
+			}
+			return i;
+		}
+
+		private static int skipDoubleQuotedString(String src, int i) {
+			int n = src.length();
+			i++; // opening "
+			while (i < n) {
+				char c = src.charAt(i);
+				if (c == '\\') {
+					i += 2;
+				}
+				else if (c == '"') {
+					return i + 1;
+				}
+				else {
+					i++;
+				}
+			}
+			return n;
+		}
+
+		private static int skipBacktickTemplate(String src, int i) {
+			int n = src.length();
+			i++; // opening `
+			while (i < n) {
+				char c = src.charAt(i);
+				if (c == '`') {
+					return i + 1;
+				}
+				else if (c == '$' && i + 1 < n && src.charAt(i + 1) == '{') {
+					i += 2;
+					int interpDepth = 1;
+					while (i < n && interpDepth > 0) {
+						char ic = src.charAt(i);
+						if (ic == '/' && i + 1 < n && src.charAt(i + 1) == '/') {
+							i = skipLineComment(src, i);
+						}
+						else if (ic == '"') {
+							i = skipDoubleQuotedString(src, i);
+						}
+						else if (ic == '`') {
+							i = skipBacktickTemplate(src, i);
+						}
+						else if (ic == '{') {
+							interpDepth++;
+							i++;
+						}
+						else if (ic == '}') {
+							interpDepth--;
+							i++;
+						}
+						else {
+							i++;
+						}
+					}
+				}
+				else {
+					i++;
+				}
+			}
+			return n;
+		}
+
+		private static int skipTrivia(String src, int i) {
+			int n = src.length();
+			while (i < n) {
+				char c = src.charAt(i);
+				if (Character.isWhitespace(c)) {
+					i++;
+				}
+				else if (c == '/' && i + 1 < n && src.charAt(i + 1) == '/') {
+					i = skipLineComment(src, i);
+				}
+				else {
+					break;
+				}
+			}
+			return i;
 		}
 	}
 
