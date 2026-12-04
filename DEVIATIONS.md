@@ -1733,3 +1733,48 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Change: Two tests on parallel strands (`inParallel`, with `@strand {thread: "any"}`, whose two deprecation warnings are the allowed exception, section 3.6): two lexer simulators that share one DFA add 30000 distinct states each, and the DFA ends with 60000 states numbered 0 to 59999; and `setPrecedenceStartState` grows a precedence DFA's `s0.edges` 3000 times while a lexer simulator's `addDFAEdge` writes 20 rounds of its 128 edges, and no write is lost. A third test checks each locked method on one strand. Measured in three runs each: the first test lost no state before the lock decision either (the old statement locked module variables, E57), and about 5900 of 6000 with no `lock`; the second lost 111 to 114 writes per run before, none after.
 - Reason: the lock decision (2026-12-04) asks for a test of the exclusion
 - Behaviour impact: none (not part of the built package)
+
+### D193: the rewrite operations' embedded base, distinct classes and buffer
+- Go: `runtime/Go/antlr/v4/tokenstream_rewriter.go:96-267` `RewriteOperation`, `BaseRewriteOperation`, `InsertBeforeOp`, `InsertAfterOp`, `ReplaceOp` and their constructors
+- Java: n/a
+- Ballerina: `runtime/Ballerina/tokenstream_rewriter.bal`
+- Kind: language
+- Change: The embedded `BaseRewriteOperation` of the three operations is a field `base`, built in each constructor (Go's nested struct literal), with one-line delegations of the ten getters and setters; Go's reads of promoted fields (`iop.index`, `rop.text`) go through `base` or the getters. `InsertBeforeOp`, `InsertAfterOp` and `ReplaceOp` are `distinct class`: `reduceToSingleOperationPerIndex` tells them apart with type assertions, and the first two have identical members, so without `distinct` each would pass the other's `is` test (E41); `BaseRewriteOperation` is never tested and stays plain. `Execute(*bytes.Buffer)` is `execute(string[] buffer)` (section 3.4), and the base's blank parameter is `_p1`. The object type's unnamed parameter of `SetIndex` takes the implementation's name `val`. `stream` and `rollback` are keywords and are quoted; `delete` and `replace` are not. Go's `programs` holds `RewriteOperation?[]`, since the reduction sets entries to nil; a missing program in `GetText` is `[]` (Go's nil slice), and its map of index to operation is keyed by `index.toString()` (section 3.5). The three-clause loops with the compound condition `j < i && j < len(rewrites)` are `while` loops with `j += 1` before each `continue` (section 3.7, `tokenstream_rewriter.go:572, 623`). Go's file-level `min` and `max` are module functions; nothing else uses them. `GetTokenStream` returns the stream with a cast (D144), and the operations' `GetTokens` returns `TokenStream?`.
+- Reason: section 3.2 (Pattern 1), section 3.5 (type-tested families, maps, nil slices), section 3.7, Q6, E41, E7
+- Behaviour impact: none
+
+### D194: rewrite texts are Java's nullable texts, and a replace absorbs an insert-after (K22)
+- Go: `runtime/Go/antlr/v4/tokenstream_rewriter.go:114-125, 193-267, 378-396, 445-485, 537-643`
+- Java: `runtime/Java/src/org/antlr/v4/runtime/TokenStreamRewriter.java` `RewriteOperation.text`, `InsertBeforeOp.execute`, `ReplaceOp`, `delete`, `getText`, `reduceToSingleOperationPerIndex`, `catOpText`
+- Ballerina: `runtime/Ballerina/tokenstream_rewriter.bal`
+- Kind: java-over-go
+- Change: An operation's text is `string?`, with nil for Java's null; the getters, setters, inserts and replaces take `string?`, and the deletes pass nil where Go passed `""`. Each place where Go tests or uses `""` for null follows Java: a replace writes its text only when it is not nil, prints as a delete when it is nil, and two overlapping replaces combine only when both texts are nil (`""` texts overlap and fail, as in Java); the inserts and `GetText`'s trailing inserts write `"null"` for a nil text (Java's `StringBuilder.append(Object)`), through a helper `textOrNull`; the texts of combined inserts are joined with Java's `catOpText` (added), which reads nil as `""`; and folding an insert into a replace at the same index casts the insert's text with `<string>`, which fails on nil as Java's `iop.text.toString()` does. When walking the replaces, the prior inserts that a replace wipes or absorbs include the `InsertAfterOp`s, as Java's `getKindOfOps(rewrites, InsertBeforeOp.class, i)` returns that subclass; Go tested only `*InsertBeforeOp`, so an insert after the token before a replace survived and the map building failed with `should only be one op per index`.
+- Reason: K22 (decided 2026-11-30)
+- Behaviour impact: `insertAfter(i-1, x)` followed by `replace(i, j, y)` gives `xy` in place of the range instead of a panic; an insert or replace with `""` is no longer a delete. No descriptor uses the rewriter. Checked in D197's test.
+
+### D195: a rewrite operation prints its token with toString
+- Go: `runtime/Go/antlr/v4/tokenstream_rewriter.go:171-178, 260-267` (`fmt.Sprintf("<%s@%d:\"%s\">", op.opName, op.tokens.Get(op.GetIndex()), op.text)` and the `ReplaceOp` forms)
+- Java: `TokenStreamRewriter.RewriteOperation.toString`, `ReplaceOp.toString` (`tokens.get(index)`, the token's `toString`)
+- Ballerina: `runtime/Ballerina/tokenstream_rewriter.bal` `BaseRewriteOperation.toString`, `ReplaceOp.toString`
+- Kind: language
+- Change: Go formats the token with `%d`, which for a `*CommonToken` prints Go's struct dump with `%!d(...)` markers; that text can't be produced. The token is printed with its `toString()`, which is Java's text (`[@1,1:1='b',<2>,1:1]`).
+- Reason: section 3.4 (formatting), K114
+- Behaviour impact: the text of the rewriter's two panic messages; no descriptor uses the rewriter. Checked in D197's test.
+
+### D196: rollback copies the program
+- Go: `runtime/Go/antlr/v4/tokenstream_rewriter.go:296-301` `(*TokenStreamRewriter).Rollback` (`is[MinTokenIndex:instructionIndex]`)
+- Java: `TokenStreamRewriter.rollback` (`is.subList(MIN_TOKEN_INDEX, instructionIndex)`)
+- Ballerina: `runtime/Ballerina/tokenstream_rewriter.bal` `TokenStreamRewriter.'rollback`
+- Kind: language
+- Change: Go's re-slice is `slice(MinTokenIndex, instructionIndex)`, a copy (section 3.5). Go's re-slice may run past the length into the slice's capacity (100 at first), giving nil entries or operations rolled back earlier; `slice` panics there, as Java's `subList` throws. Go has no observable aliasing otherwise: `AddToProgram` stores the slice it appends to (K116).
+- Reason: section 3.5 (sub-slices, `cap`), K116
+- Behaviour impact: a rollback past the end of a program panics, as in Java, where Go returned a longer program; nothing calls it. Checked in D197's test.
+
+### D197: tests/tokenstream_rewriter_test.bal
+- Go: n/a
+- Java: `runtime-testsuite/test/org/antlr/v4/test/runtime/java/api/TestTokenStreamRewriter.java` (expected texts)
+- Ballerina: `runtime/Ballerina/tests/tokenstream_rewriter_test.bal`; `tests/e40_probe_test.bal` changed
+- Kind: added
+- Change: The 39 cases of Java's `TestTokenStreamRewriter` whose input the lexer double of `tests/lexer_test.bal` can read (all but the two `x = 3 * 0;` cases), with Java's expected texts and messages (token types `<97>` to `<99>` where Java's lexer has 1 to 3); `getText` on intervals and named programs, `rollback`, `deleteProgram`, the last rewrite token index and the range error; K22's insert-after inside a replace, overlapping deletes, overlapping `""` replaces and nil insert texts (D194); and the texts Go keeps (K114's `DeleteOP` and the insert-after op's empty name, K117's insertion order). The E40 probe gains the four operation classes as `RewriteOperation`s, and checks that the three distinct ones pass only their own `is` test.
+- Reason: D194 to D196 depart from Go
+- Behaviour impact: none (not part of the built package)
