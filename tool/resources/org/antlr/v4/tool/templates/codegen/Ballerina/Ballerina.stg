@@ -11,7 +11,7 @@ notPorted(template) ::= "BALLERINA_TARGET_TEMPLATE_NOT_PORTED_<template>"
 notPortedFile(template) ::= <<
 // The Ballerina target can't generate parsers, listeners or visitors yet: the template
 // <template> is a placeholder, and the next line fails to compile on purpose.
-final int notPorted = <notPorted(template)>;
+final int notPorted_<template> = <notPorted(template)>;
 >>
 
 fileHeader(grammarFileName, ANTLRVersion) ::= <<
@@ -64,11 +64,11 @@ public function action(antlr:RuleContext? localctx, int ruleIndex, int actionInd
 		<if(recog.actionFuncs.values)>
 		<recog.actionFuncs.values:{f | <f.ruleIndex> => {
 	<if(f.factory.grammar.lexer)>
-	self.<f.name>_Action(localctx, actionIndex);
+	self.<f.escapedName>_Action(localctx, actionIndex);
 	<else>
 	<f.ctxType>? t = ();
 	if localctx !is () { t = \<<f.ctxType>\>localctx; \}
-	self.<f.name>_Action(t, actionIndex);
+	self.<f.escapedName>_Action(t, actionIndex);
 	<endif>
 \}}; separator="\n\n">
 
@@ -93,11 +93,11 @@ public function sempred(antlr:RuleContext? localctx, int ruleIndex, int predInde
 		<if(recog.sempredFuncs.values)>
 		<recog.sempredFuncs.values:{f | <f.ruleIndex> => {
 	<if(f.factory.grammar.lexer)>
-	return self.<f.name>_Sempred(localctx, predIndex);
+	return self.<f.escapedName>_Sempred(localctx, predIndex);
 	<else>
 	<f.ctxType>? t = ();
 	if localctx !is () { t = \<<f.ctxType>\>localctx; \}
-	return self.<f.name>_Sempred(t, predIndex);
+	return self.<f.escapedName>_Sempred(t, predIndex);
 	<endif>
 \}}; separator="\n\n">
 

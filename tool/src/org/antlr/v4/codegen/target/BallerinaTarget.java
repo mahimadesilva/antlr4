@@ -36,8 +36,11 @@ import java.util.regex.Pattern;
 
 public class BallerinaTarget extends Target {
 	/** The words that the Ballerina 2201.14.2 compiler rejects as a local variable, a field
-	 *  and a method name: its lexer's keywords, less the contextual ones (collect, default,
-	 *  group, key, module, natural, re, variable), plus {@code _}.
+	 *  or a method name: its lexer's keywords, less the contextual ones (collect, default,
+	 *  group, key, module, natural, re, variable), plus {@code _}, plus {@code init} and
+	 *  {@code self}, which compile outside a class but not inside one: a non-void method
+	 *  named {@code init} is a constructor with a wrong return type, and a local or parameter
+	 *  named {@code self} in a method redeclares {@code self}.
 	 */
 	protected static final HashSet<String> reservedWords = new HashSet<>(Arrays.asList(
 		"_", "abstract", "annotation", "any", "anydata", "as", "ascending", "base16", "base64",
@@ -45,10 +48,10 @@ public class BallerinaTarget extends Target {
 		"configurable", "conflict", "const", "continue", "decimal", "descending", "distinct", "do",
 		"else", "enum", "equals", "error", "external", "fail", "false", "field", "final", "float",
 		"flush", "foreach", "fork", "from", "function", "future", "handle", "if", "import", "in",
-		"int", "is", "isolated", "join", "json", "let", "limit", "listener", "lock", "map", "match",
-		"never", "new", "null", "object", "on", "order", "outer", "panic", "parameter", "private",
-		"public", "readonly", "record", "remote", "resource", "retry", "return", "returns",
-		"rollback", "select", "service", "source", "start", "stream", "string", "table",
+		"init", "int", "is", "isolated", "join", "json", "let", "limit", "listener", "lock", "map",
+		"match", "never", "new", "null", "object", "on", "order", "outer", "panic", "parameter",
+		"private", "public", "readonly", "record", "remote", "resource", "retry", "return", "returns",
+		"rollback", "select", "self", "service", "source", "start", "stream", "string", "table",
 		"transaction", "transactional", "trap", "true", "type", "typedesc", "typeof", "var", "wait",
 		"where", "while", "worker", "xml", "xmlns"
 	));
@@ -91,7 +94,8 @@ public class BallerinaTarget extends Target {
 	}
 
 	/** The text of an escape inside a string whose value is itself displayed as an escape
-	 *  (a token's literal name, which Java and Go display as {@code 'é'}): Go's format,
+	 *  (a token's literal name, which Java and Go display with the escape as text: a
+	 *  backslash, {@code u00E9} for é, K112): Go's format,
 	 *  preceded by a backslash so that the Ballerina string holds the escape as text.
 	 */
 	private static void appendDisplayedUnicodeEscape(int codePoint, StringBuilder sb) {
@@ -163,7 +167,7 @@ public class BallerinaTarget extends Target {
 			int toAdvance = Character.charCount(codePoint);
 			if  (codePoint == '\\') {
 				int escapedCodePoint = literal.codePointAt(i+toAdvance);
-				toAdvance++;
+				toAdvance += Character.charCount(escapedCodePoint);
 				switch (escapedCodePoint) {
 					case    'n':
 					case    'r':
@@ -336,6 +340,8 @@ public class BallerinaTarget extends Target {
 
 	/** {@link StringRenderer} with one more format, {@code uncap}, which lower-cases the
 	 *  first letter: Go's exported {@code NewX}/{@code XInit} names become {@code newX}/{@code xInit}.
+	 *  It lower-cases the first code point, not the first {@code char}, and with
+	 *  {@link Locale#ROOT}, so the result doesn't depend on the JVM's default locale.
 	 */
 	protected static class BallerinaStringRenderer extends StringRenderer {
 		@Override
@@ -345,7 +351,8 @@ public class BallerinaTarget extends Target {
 				if (s.isEmpty()) {
 					return s;
 				}
-				return s.substring(0, 1).toLowerCase(locale) + s.substring(1);
+				int n = Character.charCount(s.codePointAt(0));
+				return s.substring(0, n).toLowerCase(Locale.ROOT) + s.substring(n);
 			}
 			return super.toString(o, formatString, locale);
 		}
