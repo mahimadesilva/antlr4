@@ -1841,3 +1841,21 @@ Moved out of PORTING.md (section 9) on 2026-12-03, so that PORTING.md stays smal
 - Change: The test builds parsers as `newBaseParser` does, but with a double of the error strategy (`ParserTestStrategy`, since `newDefaultErrorStrategy` is a stub until file 47) and a `ParserATNSimulator` whose ATN is set directly (file 48). It checks, against Java's `Parser` on the same steps over a `ListTokenSource` with the lexer double's tokens: a tree built with `'match`, the rule entry and exit methods and `enterOuterAlt`, with K17's stop token after EOF and its reset by a new stream; the rule invocation stack and the invoking context (K53); parse listeners (event order, recovery mode and error nodes, a conjured token, removal and the shared list, the nil-listener panic); the recursion contexts with a listener and no parent (K53) and into a parent, with the precedence stack and `precpred`; the expected tokens, those within the rule and `isExpectedToken` on `experiments/ref/atn/DParser.g4`'s ATN, including a context with an invoking state and no parent (K53); `notifyErrorListeners` with and without a token, the error count and the token factory. It also checks Q3a's nil from `'match` and K3's from `matchWildcard` when recovery sets an error, and K120's source name (Go's). `TestParser` implements the whole `Parser` type, panicking in the methods the listener and exception tests don't reach. The E40 probe gains `BaseParser` as a `Parser` and a `Recognizer` (built with `new`). `stubs.bal` replaces the `Parser` stub with stubs for `ErrorStrategy` and `newDefaultErrorStrategy` (file 47), `ParserATNSimulator` (file 48) and `TraceListener` and `newTraceListener` (file 46). `ErrorStrategy`'s stub methods, including Go's unexported `reset`, are public until file 47 decides (Q2 constraint 4). No test reaches a stub: the one test that resets a parser with a simulator clears it first.
 - Reason: D201 to D203
 - Behaviour impact: none (tests and stubs)
+
+### D205: DiagnosticErrorListener's embedded listener, casts and optional rule names
+- Go: `runtime/Go/antlr/v4/diagnostic_error_listener.go` `DiagnosticErrorListener` and its methods
+- Java: n/a
+- Ballerina: `runtime/Ballerina/diagnostic_error_listener.bal`
+- Kind: language
+- Change: The embedded `*DefaultErrorListener` is a field `base`, initialised with `new` where Go's `new(DiagnosticErrorListener)` leaves it nil (as D131 for the console listener), and `syntaxError` delegates to it. `GetTokenStream()` and `dfa.atnStartState` are optional in the port (D201, D124), so they are cast with `<TokenStream>` and `<DecisionState>`, which panic where Go would dereference nil. `GetRuleNames()` returns `string[]?`: a nil list has length 0, as Go's `len` gives. The blank parameters are `_p1` and `_p2`. The constructor comes after the class, as in `error_listener.bal`.
+- Reason: section 3.2 (Pattern 1), section 3.5 (nil, nil slices), section 2 (blank parameters)
+- Behaviour impact: none
+
+### D206: tests/diagnostic_error_listener_test.bal and the E40 probe
+- Go: n/a
+- Java: `DiagnosticErrorListener.java` (expected values from `experiments/ref/DiagnosticCheck.java`, local only)
+- Ballerina: `runtime/Ballerina/tests/diagnostic_error_listener_test.bal`; `tests/e40_probe_test.bal`
+- Kind: added
+- Change: On `experiments/ref/atn/DParser.g4`'s ATN, with D204's parsers, checks the three report messages against Java's: with and without `exactOnly` on an inexact ambiguity, with the reported alternatives and with alternatives taken from the configurations, the rule name in the decision description, a rule index past the rule names and an empty rule name, the input text, and the offending token (the current token, Java's one-argument `notifyErrorListeners`); and that `syntaxError` reports nothing. The E40 probe gains the listener as an `ErrorListener` (review R-38to40, judgment call d).
+- Reason: D205
+- Behaviour impact: none (tests)
